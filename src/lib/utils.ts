@@ -293,6 +293,88 @@ export interface ElectricityRecord {
   paymentMethod?: 'cash' | 'transfer';
 }
 
+export type MaintenanceDeviceCategory =
+  | 'air_conditioner'
+  | 'washing_machine'
+  | 'tv'
+  | 'refrigerator'
+  | 'range_hood'
+  | 'electric_stove'
+  | 'microwave'
+  | 'other';
+
+export type MaintenanceTaskType =
+  | 'periodic'
+  | 'incident_repair'
+  | 'parts_replacement'
+  | 'cleaning';
+
+export type MaintenanceStatus =
+  | 'completed'
+  | 'monitoring'
+  | 'recheck_needed';
+
+export interface MaintenanceLog {
+  id: string;
+  roomId: string;
+  roomNumber: string;
+  deviceCategory: MaintenanceDeviceCategory;
+  performedDate: string; // YYYY-MM-DD
+  taskType: MaintenanceTaskType;
+  description: string;
+  technician?: string;
+  cost?: number;
+  status: MaintenanceStatus;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export const MAINTENANCE_DEVICES: {
+  id: MaintenanceDeviceCategory;
+  label: string;
+  aliases: string[];
+}[] = [
+  { id: 'air_conditioner', label: 'Máy lạnh', aliases: ['máy lạnh', 'điều hòa', 'dieu hoa', 'may lanh', 'ac'] },
+  { id: 'washing_machine', label: 'Máy giặt', aliases: ['máy giặt', 'may giat', 'lồng giặt'] },
+  { id: 'tv', label: 'Tivi', aliases: ['tivi', 'tv', 'ti vi', 'màn hình'] },
+  { id: 'refrigerator', label: 'Tủ lạnh', aliases: ['tủ lạnh', 'tu lanh', 'ngăn đá'] },
+  { id: 'range_hood', label: 'Hút mùi', aliases: ['hút mùi', 'hut mui', 'máy hút mùi'] },
+  { id: 'electric_stove', label: 'Bếp điện', aliases: ['bếp điện', 'bep dien', 'bếp từ', 'bếp hồng ngoại'] },
+  { id: 'microwave', label: 'Lò vi sóng', aliases: ['lò vi sóng', 'lo vi song', 'microwave'] },
+  { id: 'other', label: 'Khác', aliases: ['khác', 'khac', 'khóa', 'đèn', 'nước', 'ống', 'vòi'] },
+];
+
+export const MAINTENANCE_TASK_TYPES: {
+  id: MaintenanceTaskType;
+  label: string;
+}[] = [
+  { id: 'periodic', label: 'Bảo trì định kỳ' },
+  { id: 'incident_repair', label: 'Sửa chữa sự cố' },
+  { id: 'parts_replacement', label: 'Thay thế linh kiện' },
+  { id: 'cleaning', label: 'Vệ sinh' },
+];
+
+export const MAINTENANCE_STATUSES: {
+  id: MaintenanceStatus;
+  label: string;
+}[] = [
+  { id: 'completed', label: 'Đã hoàn tất' },
+  { id: 'monitoring', label: 'Đang theo dõi' },
+  { id: 'recheck_needed', label: 'Cần kiểm tra lại' },
+];
+
+export function getDeviceLabel(category: MaintenanceDeviceCategory): string {
+  return MAINTENANCE_DEVICES.find(d => d.id === category)?.label || 'Khác';
+}
+
+export function getTaskTypeLabel(taskType: MaintenanceTaskType): string {
+  return MAINTENANCE_TASK_TYPES.find(t => t.id === taskType)?.label || 'Bảo trì';
+}
+
+export function getMaintenanceStatusLabel(status: MaintenanceStatus): string {
+  return MAINTENANCE_STATUSES.find(s => s.id === status)?.label || 'Đã hoàn tất';
+}
+
 export const INITIAL_ROOMS: Room[] = [
   { id: 'r1', number: '101', status: 'available', cleanStatus: 'clean', price: 5000000, features: [], cleaningSchedule: [], attachments: [], recurringCleaning: { daysOfWeek: [1, 4], time: '09:00' } },
   { id: 'r2', number: '201', status: 'available', cleanStatus: 'clean', price: 5500000, features: [], cleaningSchedule: [], attachments: [], recurringCleaning: { daysOfWeek: [2, 5], time: '09:30' } },
@@ -385,3 +467,137 @@ export const INITIAL_INVOICES: Invoice[] = [
   },
 ];
 export const INITIAL_ELECTRICITY: ElectricityRecord[] = [];
+
+export const INITIAL_MAINTENANCE_LOGS: MaintenanceLog[] = [
+  {
+    id: 'ml-401-wm-20261101',
+    roomId: 'r6',
+    roomNumber: '401',
+    deviceCategory: 'washing_machine',
+    performedDate: '2026-11-01',
+    taskType: 'incident_repair',
+    description: 'Sửa chữa lỗi chạm điện ra vỏ máy giặt. Đã kiểm tra lại dây nối đất, xử lý chống ẩm bo mạch điều khiển và thay tụ lọc nhiễu nguồn mới.',
+    technician: 'Anh Tuấn - Điện lạnh Đà Nẵng',
+    cost: 450000,
+    status: 'completed',
+    createdAt: '2026-11-01T10:30:00.000Z',
+  },
+  {
+    id: 'ml-401-ac-20261015',
+    roomId: 'r6',
+    roomNumber: '401',
+    deviceCategory: 'air_conditioner',
+    performedDate: '2026-10-15',
+    taskType: 'cleaning',
+    description: 'Vệ sinh dàn lạnh, thông ống thoát nước ngưng và kiểm tra áp suất gas máy lạnh định kỳ 6 tháng.',
+    technician: 'Kỹ thuật nội bộ',
+    cost: 200000,
+    status: 'completed',
+    createdAt: '2026-10-15T14:00:00.000Z',
+  },
+  {
+    id: 'ml-401-fridge-20261110',
+    roomId: 'r6',
+    roomNumber: '401',
+    deviceCategory: 'refrigerator',
+    performedDate: '2026-11-10',
+    taskType: 'periodic',
+    description: 'Khách báo ngăn mát làm lạnh hơi yếu vào buổi trưa. Đã vệ sinh dàn nóng phía sau và chỉnh lại cảm biến nhiệt độ, theo dõi thêm 7 ngày.',
+    technician: 'Kỹ thuật nội bộ',
+    cost: 0,
+    status: 'monitoring',
+    createdAt: '2026-11-10T09:15:00.000Z',
+  },
+  {
+    id: 'ml-401-wm-20260512',
+    roomId: 'r6',
+    roomNumber: '401',
+    deviceCategory: 'washing_machine',
+    performedDate: '2026-05-12',
+    taskType: 'cleaning',
+    description: 'Vệ sinh lồng giặt chuyên sâu, làm sạch lưới lọc cặn xà phòng và kiểm tra dây cấp nước đầu vào.',
+    technician: 'Anh Tuấn - Điện lạnh Đà Nẵng',
+    cost: 250000,
+    status: 'completed',
+    createdAt: '2026-05-12T15:20:00.000Z',
+  },
+  {
+    id: 'ml-402-ac-20261112',
+    roomId: 'r7',
+    roomNumber: '402',
+    deviceCategory: 'air_conditioner',
+    performedDate: '2026-11-12',
+    taskType: 'incident_repair',
+    description: 'Xử lý mùi hôi từ máy lạnh và chảy nước nhẹ ở máng sau. Đã tẩy rửa nấm mốc dàn lạnh bằng dung dịch chuyên dụng, cần kiểm tra lại sau 1 tuần.',
+    technician: 'Anh Minh - Điện lạnh',
+    cost: 300000,
+    status: 'recheck_needed',
+    createdAt: '2026-11-12T11:00:00.000Z',
+  },
+  {
+    id: 'ml-301-stove-20261028',
+    roomId: 'r4',
+    roomNumber: '301',
+    deviceCategory: 'electric_stove',
+    performedDate: '2026-10-28',
+    taskType: 'parts_replacement',
+    description: 'Bếp điện bên trái báo lỗi E2 không nhận nồi. Đã thay cảm biến nhiệt IGBT và vệ sinh quạt tản nhiệt đáy bếp.',
+    technician: 'Trung tâm sửa bếp Hoàng Gia',
+    cost: 520000,
+    status: 'completed',
+    createdAt: '2026-10-28T16:10:00.000Z',
+  },
+  {
+    id: 'ml-201-hood-20261020',
+    roomId: 'r10',
+    roomNumber: '201',
+    deviceCategory: 'range_hood',
+    performedDate: '2026-10-20',
+    taskType: 'cleaning',
+    description: 'Tháo rửa lưới lọc dầu mỡ máy hút mùi, thay miếng than hoạt tính khử mùi mới.',
+    technician: 'Kỹ thuật nội bộ',
+    cost: 150000,
+    status: 'completed',
+    createdAt: '2026-10-20T10:00:00.000Z',
+  },
+  {
+    id: 'ml-202-tv-20261005',
+    roomId: 'r3',
+    roomNumber: '202',
+    deviceCategory: 'tv',
+    performedDate: '2026-10-05',
+    taskType: 'parts_replacement',
+    description: 'Tivi mất kết nối Wi-Fi chập chờn và điều khiển liệt phím nguồn. Đã cập nhật firmware Tivi và cấp điều khiển giọng nói mới.',
+    technician: 'Kỹ thuật nội bộ',
+    cost: 180000,
+    status: 'completed',
+    createdAt: '2026-10-05T13:45:00.000Z',
+  },
+  {
+    id: 'ml-501-mw-20261104',
+    roomId: 'r8',
+    roomNumber: '501',
+    deviceCategory: 'microwave',
+    performedDate: '2026-11-04',
+    taskType: 'parts_replacement',
+    description: 'Lò vi sóng vào điện nhưng không nóng. Đã kiểm tra và thay cầu chì cao áp 5kV 0.75A cùng tấm chắn sóng mica.',
+    technician: 'Anh Tuấn - Điện lạnh Đà Nẵng',
+    cost: 320000,
+    status: 'completed',
+    createdAt: '2026-11-04T15:30:00.000Z',
+  },
+  {
+    id: 'ml-101-other-20261114',
+    roomId: 'r12',
+    roomNumber: '101',
+    deviceCategory: 'other',
+    performedDate: '2026-11-14',
+    taskType: 'periodic',
+    description: 'Bảo dưỡng khóa cửa vân tay thông minh, thay mới 4 viên pin Alkaline và siết lại bản lề cửa chính.',
+    technician: 'Kỹ thuật nội bộ',
+    cost: 80000,
+    status: 'completed',
+    createdAt: '2026-11-14T08:40:00.000Z',
+  },
+];
+

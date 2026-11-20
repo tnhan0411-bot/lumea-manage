@@ -3,8 +3,8 @@ import { initializeApp } from 'firebase/app';
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { 
-  Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task,
-  INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES,
+  Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog,
+  INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS,
   calculateRentForMonth
 } from './utils';
 import { calculateNextCleaningDate } from './scheduleHelper';
@@ -29,6 +29,7 @@ interface AppState {
   electricityRecords: ElectricityRecord[];
   cleaningSchedules: CleaningSchedule[];
   tasks: Task[];
+  maintenanceLogs: MaintenanceLog[];
   isLoaded: boolean;
   appName: string;
   setAppName: (name: string) => void;
@@ -70,6 +71,9 @@ interface AppState {
   addTask: (task: Task) => void;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
+  addMaintenanceLog: (log: MaintenanceLog) => Promise<void>;
+  updateMaintenanceLog: (id: string, updates: Partial<MaintenanceLog>) => Promise<void>;
+  deleteMaintenanceLog: (id: string) => Promise<void>;
   checkMonthlyBilling: () => { pendingRooms: Room[], generateAll: () => void };
 }
 
@@ -88,6 +92,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [electricityRecords, setElectricityRecords] = useState<ElectricityRecord[]>(INITIAL_ELECTRICITY);
   const [cleaningSchedules, setCleaningSchedules] = useState<CleaningSchedule[]>(INITIAL_CLEANING_SCHEDULES);
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
+  const [maintenanceLogs, setMaintenanceLogs] = useState<MaintenanceLog[]>(INITIAL_MAINTENANCE_LOGS);
   const [appName, setAppNameState] = useState<string>('Căn Hộ Nam Cầu Trần Thị Lý');
   const [customMonths, setCustomMonths] = useState<Record<string, string>>({});
  
@@ -116,6 +121,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (data.tenants) setTenants(data.tenants);
           if (data.cleaningSchedules) setCleaningSchedules(data.cleaningSchedules);
           if (data.tasks) setTasks(data.tasks);
+          if (Array.isArray(data.maintenanceLogs)) {
+            setMaintenanceLogs(data.maintenanceLogs);
+          } else {
+            setMaintenanceLogs(INITIAL_MAINTENANCE_LOGS);
+            setDoc(doc(db, 'state', 'global'), { maintenanceLogs: INITIAL_MAINTENANCE_LOGS }, { merge: true }).catch(err => console.error('Error seeding maintenanceLogs:', err));
+          }
           if (data.appName) setAppNameState(data.appName);
           if (data.customMonths) setCustomMonths(data.customMonths);
           if (data.issues) {
@@ -170,7 +181,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             contracts: INITIAL_CONTRACTS,
             expenses: INITIAL_EXPENSES,
             usersList: updatedUsers,
-            tasks: INITIAL_TASKS
+            tasks: INITIAL_TASKS,
+            maintenanceLogs: INITIAL_MAINTENANCE_LOGS
           });
         }
       } catch (e) {
@@ -608,6 +620,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('tasks', newItems);
   };
 
+  const addMaintenanceLog = async (log: MaintenanceLog) => {
+    const newItems = [log, ...maintenanceLogs];
+    setMaintenanceLogs(newItems);
+    await syncToDb('maintenanceLogs', newItems);
+  };
+
+  const updateMaintenanceLog = async (id: string, updates: Partial<MaintenanceLog>) => {
+    const newItems = maintenanceLogs.map(m =>
+      m.id === id ? { ...m, ...updates, updatedAt: new Date().toISOString() } : m
+    );
+    setMaintenanceLogs(newItems);
+    await syncToDb('maintenanceLogs', newItems);
+  };
+
+  const deleteMaintenanceLog = async (id: string) => {
+    const newItems = maintenanceLogs.filter(m => m.id !== id);
+    setMaintenanceLogs(newItems);
+    await syncToDb('maintenanceLogs', newItems);
+  };
+
   const role = user?.role || null;
 
   useEffect(() => {
@@ -677,6 +709,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addTask,
       updateTask,
       deleteTask,
+      maintenanceLogs,
+      addMaintenanceLog,
+      updateMaintenanceLog,
+      deleteMaintenanceLog,
       checkMonthlyBilling,
     }}>
       {children}
