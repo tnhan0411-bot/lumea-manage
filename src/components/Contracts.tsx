@@ -291,7 +291,7 @@ export function Contracts() {
                           <p className="font-bold text-[#f8fafc]">Kỳ thu {i.month}</p>
                           <p className="text-xs text-[#94a3b8] mt-1">
                             {i.status === 'paid' ? `Đã thanh toán ngày ${i.paymentDate || ''}` : 'Chưa thu'} 
-                            {i.paymentMethod && ` (${i.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'})`}
+                            {i.paymentMethod && ` (${i.paymentMethod === 'cash' ? 'Tiền mặt' : i.paymentMethod === 'ewallet' ? 'Ví điện tử / QR' : 'Chuyển khoản'})`}
                           </p>
                         </div>
                         <div className="text-right">

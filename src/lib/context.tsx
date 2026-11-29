@@ -3,7 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { 
-  Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog,
+  Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog, PaymentMethod,
   INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS,
   calculateRentForMonth
 } from './utils';
@@ -43,7 +43,7 @@ interface AppState {
   addIssue: (issue: Issue) => void;
   updateIssue: (id: string, status: Issue['status']) => void;
   editIssue: (id: string, updates: Partial<Issue>) => void;
-  payInvoice: (id: string, paymentMethod?: 'cash' | 'transfer', paymentDate?: string) => void;
+  payInvoice: (id: string, paymentMethod?: PaymentMethod, paymentDate?: string) => Promise<void>;
   addInvoice: (invoice: Invoice) => void;
   updateRoom: (id: string, updates: Partial<Room>) => void;
   addRoom: (room: Room) => void;
@@ -300,7 +300,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIssues(newItems);
     await syncToDb('issues', newItems);
   };
-  const payInvoice = async (id: string, paymentMethod?: 'cash' | 'transfer', paymentDate?: string) => {
+  const payInvoice = async (id: string, paymentMethod?: PaymentMethod, paymentDate?: string) => {
     const newItems = invoices.map(i => i.id === id ? { 
       ...i, 
       status: 'paid' as const,

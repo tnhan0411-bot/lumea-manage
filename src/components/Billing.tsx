@@ -1,13 +1,24 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
 import { Card, CardHeader, CardContent, Badge, Button } from './ui';
-import { Receipt, Calendar, Clock, Trash2, Edit2, RefreshCw } from 'lucide-react';
-import { FormEvent } from 'react';
+import { Receipt, Calendar, Clock, Trash2, Edit2, RefreshCw, Plus, X } from 'lucide-react';
+import { PaymentMethod, getPaymentMethodLabel } from '../lib/utils';
 
 export function Billing() {
-  const { role, invoices, rooms, tenants, payInvoice, expenses, checkMonthlyBilling, updateInvoice, updateRoom, deleteInvoice } = useAppContext();
+  const { role, invoices, rooms, tenants, payInvoice, addInvoice, expenses, checkMonthlyBilling, updateInvoice, updateRoom, deleteInvoice } = useAppContext();
   const [activeTab, setActiveTab] = useState<'pending' | 'history' | 'calculator'>('pending');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newInvRoomId, setNewInvRoomId] = useState(rooms[0]?.id || '');
+  const [newInvMonth, setNewInvMonth] = useState('2026-11');
+  const [newInvRent, setNewInvRent] = useState<string>(String(rooms[0]?.price || 5000000));
+  const [newInvWater, setNewInvWater] = useState<string>('0');
+  const [newInvOther, setNewInvOther] = useState<string>('0');
+  const [newInvStatus, setNewInvStatus] = useState<'pending' | 'paid'>('paid');
+  const [newInvMethod, setNewInvMethod] = useState<PaymentMethod>('transfer');
+  const [newInvPayDate, setNewInvPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [newInvDueDate, setNewInvDueDate] = useState<string>('2026-11-10');
+  const [isCreatingInv, setIsCreatingInv] = useState(false);
 
   // Calculator State
   const [calcPrice, setCalcPrice] = useState<number>(9000000);
@@ -97,7 +108,7 @@ export function Billing() {
     ? myInvoices.filter(i => i.status !== 'paid')
     : myInvoices.filter(i => i.status === 'paid');
 
-  const [selectedMethod, setSelectedMethod] = useState<Record<string, 'cash' | 'transfer'>>({});
+  const [selectedMethod, setSelectedMethod] = useState<Record<string, PaymentMethod>>({});
   const [selectedPaymentDate, setSelectedPaymentDate] = useState<Record<string, string>>({});
 
   const handlePay = async (id: string) => {
@@ -109,8 +120,56 @@ export function Billing() {
   const handleLandlordPay = async (id: string) => {
     const method = selectedMethod[id] || 'transfer';
     const payDate = selectedPaymentDate[id] || new Date().toISOString().split('T')[0];
-    if(window.confirm(`Xác nhận đã thu tiền (${method === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}) vào ngày ${payDate}?`)) {
+    if(window.confirm(`Xác nhận đã thu tiền (${getPaymentMethodLabel(method)}) vào ngày ${payDate}?`)) {
       await payInvoice(id, method, payDate);
+    }
+  };
+
+  const handleOpenCreateModal = () => {
+    const sorted = [...rooms].sort((a, b) => a.number.localeCompare(b.number, 'vi', { numeric: true }));
+    const firstRoom = sorted[0];
+    setNewInvRoomId(firstRoom?.id || '');
+    setNewInvRent(String(firstRoom?.price || 5000000));
+    setNewInvWater('0');
+    setNewInvOther('0');
+    const nowMonth = new Date().toISOString().slice(0, 7);
+    setNewInvMonth(nowMonth);
+    setNewInvPayDate(new Date().toISOString().split('T')[0]);
+    setNewInvDueDate(`${nowMonth}-10`);
+    setNewInvStatus('paid');
+    setNewInvMethod('transfer');
+    setShowCreateModal(true);
+  };
+
+  const handleCreateInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newInvRoomId) return;
+    setIsCreatingInv(true);
+    try {
+      const tenant = tenants.find(t => t.roomId === newInvRoomId);
+      const rentNum = Math.max(0, Number(newInvRent) || 0);
+      const waterNum = Math.max(0, Number(newInvWater) || 0);
+      const otherNum = Math.max(0, Number(newInvOther) || 0);
+      const total = rentNum + waterNum + otherNum;
+      await addInvoice({
+        id: `inv-${newInvRoomId}-${Date.now()}`,
+        roomId: newInvRoomId,
+        tenantId: tenant?.id || 'unknown',
+        month: newInvMonth,
+        rent: rentNum,
+        water: waterNum,
+        other: otherNum,
+        total,
+        status: newInvStatus,
+        paymentMethod: newInvStatus === 'paid' ? newInvMethod : undefined,
+        paymentDate: newInvStatus === 'paid' ? newInvPayDate : '',
+        dueDate: newInvDueDate || `${newInvMonth}-10`,
+        issueDate: new Date().toISOString().split('T')[0],
+      });
+      setShowCreateModal(false);
+      setActiveTab(newInvStatus === 'paid' ? 'history' : 'pending');
+    } finally {
+      setIsCreatingInv(false);
     }
   };
 
@@ -126,15 +185,22 @@ export function Billing() {
           </h1>
           <p className="text-[#94a3b8] text-sm">Theo dõi doanh thu tiền phòng và dịch vụ hàng tháng.</p>
         </div>
-        {role === 'landlord' && pendingRooms.length > 0 && (
-          <Button 
-            onClick={handleBulkGenerate} 
-            disabled={isGenerating}
-            className="bg-[#fbbf24] text-[#0f172a] hover:bg-[#fbbf24]/90 animate-pulse"
-          >
-            {isGenerating ? 'Đang tạo...' : `+ Tạo hóa đơn cho ${pendingRooms.length} phòng tới hạn`}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {role === 'landlord' && (
+            <Button onClick={handleOpenCreateModal} className="gap-1.5 cursor-pointer">
+              <Plus size={16} /> Tạo hóa đơn mới
+            </Button>
+          )}
+          {role === 'landlord' && pendingRooms.length > 0 && (
+            <Button 
+              onClick={handleBulkGenerate} 
+              disabled={isGenerating}
+              className="bg-[#fbbf24] text-[#0f172a] hover:bg-[#fbbf24]/90 animate-pulse"
+            >
+              {isGenerating ? 'Đang tạo...' : `+ Tạo hóa đơn cho ${pendingRooms.length} phòng tới hạn`}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -287,7 +353,7 @@ export function Billing() {
             <tbody className="divide-y divide-[#334155]/50">
               {displayInvoices.map((inv) => {
                 const room = rooms.find(r => r.id === inv.roomId);
-                const tenant = tenants.find(t => t.id === inv.tenantId);
+                const tenant = tenants.find(t => t.id === inv.tenantId) || tenants.find(t => t.roomId === inv.roomId);
 
                 return (
                   <tr key={inv.id} className="hover:bg-[#334155]/30 group">
@@ -363,9 +429,10 @@ export function Billing() {
                                 </div>
                                 <div>
                                   <label className="text-[9px] text-[#94a3b8] uppercase font-bold">Phương thức</label>
-                                  <select className="w-full bg-[#1e293b] border border-[#334155] rounded px-2 py-1 text-xs text-[#f8fafc]" value={tempFullInvoice.paymentMethod || 'transfer'} onChange={e => setTempFullInvoice({...tempFullInvoice, paymentMethod: e.target.value as 'cash'|'transfer'})}>
+                                  <select className="w-full bg-[#1e293b] border border-[#334155] rounded px-2 py-1 text-xs text-[#f8fafc]" value={tempFullInvoice.paymentMethod || 'transfer'} onChange={e => setTempFullInvoice({...tempFullInvoice, paymentMethod: e.target.value as PaymentMethod})}>
                                     <option value="transfer">Chuyển khoản</option>
                                     <option value="cash">Tiền mặt</option>
+                                    <option value="ewallet">Ví điện tử / QR</option>
                                   </select>
                                 </div>
                               </div>
@@ -430,10 +497,11 @@ export function Billing() {
                             <select 
                               className="bg-[#0f172a] border border-[#334155] rounded px-2 py-1 text-xs text-[#f8fafc] outline-none"
                               value={selectedMethod[inv.id] || 'transfer'}
-                              onChange={e => setSelectedMethod({...selectedMethod, [inv.id]: e.target.value as 'cash'|'transfer'})}
+                              onChange={e => setSelectedMethod({...selectedMethod, [inv.id]: e.target.value as PaymentMethod})}
                             >
                               <option value="transfer">Chuyển khoản</option>
                               <option value="cash">Tiền mặt</option>
+                              <option value="ewallet">Ví điện tử / QR</option>
                             </select>
                           </div>
                           <Button variant="outline" size="sm" onClick={() => handleLandlordPay(inv.id)}>Đánh dấu Thu</Button>
@@ -442,7 +510,7 @@ export function Billing() {
                       {inv.status === 'paid' && (
                         <div className="flex items-center justify-end gap-2">
                           <div className="flex flex-col items-end mr-2">
-                             {inv.paymentMethod && <span className="text-[10px] text-[#94a3b8] uppercase">{inv.paymentMethod === 'cash' ? 'Tiền mặt' : 'Chuyển khoản'}</span>}
+                             {inv.paymentMethod && <span className="text-[10px] text-[#94a3b8] uppercase">{getPaymentMethodLabel(inv.paymentMethod)}</span>}
                              {inv.paymentDate && <span className="text-[10px] text-[#38bdf8]">{inv.paymentDate}</span>}
                           </div>
                           <Button variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100">Biên lai</Button>
@@ -463,6 +531,157 @@ export function Billing() {
           </table>
         </div>
       </div>
+      )}
+
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="bg-[#0f172a] border border-white/15 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-[#1e293b]/70">
+              <h2 className="text-lg font-bold text-[#f8fafc]">Tạo hóa đơn hàng tháng mới</h2>
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(false)}
+                className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#f8fafc] hover:bg-white/10 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateInvoice} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Phòng</label>
+                  <select
+                    value={newInvRoomId}
+                    onChange={e => {
+                      const rId = e.target.value;
+                      setNewInvRoomId(rId);
+                      const rm = rooms.find(r => r.id === rId);
+                      if (rm) setNewInvRent(String(rm.price));
+                    }}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                    required
+                  >
+                    {[...rooms].sort((a, b) => a.number.localeCompare(b.number, 'vi', { numeric: true })).map(r => (
+                      <option key={r.id} value={r.id}>Phòng {r.number}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Kỳ hóa đơn (Tháng/Năm)</label>
+                  <input
+                    type="month"
+                    value={newInvMonth}
+                    onChange={e => setNewInvMonth(e.target.value)}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Tiền thuê phòng (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10000"
+                    value={newInvRent}
+                    onChange={e => setNewInvRent(e.target.value)}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Tiền nước (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={newInvWater}
+                    onChange={e => setNewInvWater(e.target.value)}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Phụ thu khác (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={newInvOther}
+                    onChange={e => setNewInvOther(e.target.value)}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Trạng thái</label>
+                  <select
+                    value={newInvStatus}
+                    onChange={e => setNewInvStatus(e.target.value as 'pending' | 'paid')}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                  >
+                    <option value="paid">Đã thu tiền</option>
+                    <option value="pending">Chờ thu (Công nợ)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Hạn thanh toán</label>
+                  <input
+                    type="date"
+                    value={newInvDueDate}
+                    onChange={e => setNewInvDueDate(e.target.value)}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                  />
+                </div>
+              </div>
+
+              {newInvStatus === 'paid' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Hình thức thu</label>
+                    <select
+                      value={newInvMethod}
+                      onChange={e => setNewInvMethod(e.target.value as PaymentMethod)}
+                      className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                    >
+                      <option value="transfer">Chuyển khoản</option>
+                      <option value="cash">Tiền mặt</option>
+                      <option value="ewallet">Ví điện tử / QR</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Ngày thu tiền</label>
+                    <input
+                      type="date"
+                      value={newInvPayDate}
+                      onChange={e => setNewInvPayDate(e.target.value)}
+                      className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                      required
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                <div className="text-xs text-[#94a3b8]">
+                  Tổng cộng:{' '}
+                  <strong className="text-sm text-[#10b981] tabular-nums">
+                    {((Number(newInvRent) || 0) + (Number(newInvWater) || 0) + (Number(newInvOther) || 0)).toLocaleString('vi-VN')} đ
+                  </strong>
+                </div>
+                <div className="flex gap-2">
+                  <Button type="button" variant="ghost" onClick={() => setShowCreateModal(false)}>Hủy</Button>
+                  <Button type="submit" disabled={isCreatingInv}>
+                    {isCreatingInv ? 'Đang tạo...' : 'Lưu hóa đơn'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

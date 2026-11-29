@@ -1,746 +1,1566 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Badge } from './ui';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, ComposedChart, LabelList, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, DollarSign, Wrench, Sparkles, Receipt, FileBarChart } from 'lucide-react';
+import { Card, CardContent, Button } from './ui';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Legend,
+} from 'recharts';
+import {
+  FileBarChart,
+  Search,
+  Download,
+  FileSpreadsheet,
+  Printer,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  Wallet,
+  Building2,
+  Wrench,
+  Sparkles,
+  X,
+  Check,
+  Edit2,
+  ArrowUpDown,
+} from 'lucide-react';
+import {
+  cn,
+  formatDate,
+  formatVND,
+  getDeviceLabel,
+  getMaintenanceStatusLabel,
+  getPaymentMethodLabel,
+  Invoice,
+  PaymentMethod,
+} from '../lib/utils';
+
+type PeriodMode = 'month' | 'quarter' | 'range' | 'all';
+type StatusFilter = 'all' | 'paid' | 'unpaid';
+type MethodFilter = 'all' | PaymentMethod;
+type SortField = 'room' | 'date' | 'amount';
+
+function normalizeVi(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+function formatMonthLabel(ym: string): string {
+  if (!ym || !ym.includes('-')) return ym;
+  const [y, m] = ym.split('-');
+  return `Tháng ${parseInt(m, 10)}/${y}`;
+}
 
 export function Reports() {
-  const { invoices, expenses, issues, rooms, tenants } = useAppContext();
-  const [filterMode, setFilterMode] = React.useState<'period' | 'range'>('period');
-  const [period, setPeriod] = React.useState('2026-06');
-  const [dateRange, setDateRange] = React.useState({ start: '', end: '' });
-  const [pieFormat, setPieFormat] = React.useState<'value' | 'percent'>('value');
-  const [showLabels, setShowLabels] = React.useState(true);
-  const [showTrendline, setShowTrendline] = React.useState(true);
+  const {
+    role,
+    invoices,
+    expenses,
+    issues,
+    maintenanceLogs,
+    rooms,
+    tenants,
+    payInvoice,
+    updateInvoice,
+  } = useAppContext();
 
-  const [reportTitle, setReportTitle] = React.useState('Báo cáo Doanh thu');
-  const [isEditingTitle, setIsEditingTitle] = React.useState(false);
-  const [isExporting, setIsExporting] = React.useState(false);
+  const [activeTab, setActiveTab] = useState<'revenue' | 'operations'>('revenue');
 
-  const handleExportExcel = async () => {
-    try {
-      setIsExporting(true);
-      const invoicesWithRoomNumber = filteredInvoices.map(inv => {
-        const room = rooms.find(r => r.id === inv.roomId);
-        const tenant = tenants.find(t => t.roomId === inv.roomId) || tenants.find(t => t.id === inv.tenantId);
-        return {
-        ...inv,
-        roomNumber: room?.number || '',
-        tenantName: tenant?.name || 'Trống',
-        paymentDate: inv.paymentDate || inv.issueDate || ''
-        };
-      });
+  // Determine available months & smart default month (latest month with invoices)
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    invoices.forEach(inv => {
+      if (inv.month && /^\d{4}-\d{2}$/.test(inv.month)) set.add(inv.month);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [invoices]);
 
-      const response = await fetch('/api/export-revenue', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ invoices: invoicesWithRoomNumber })
-      });
+  const availableYears = useMemo(() => {
+    const set = new Set<string>(['2025', '2026', '2027']);
+    availableMonths.forEach(m => set.add(m.slice(0, 4)));
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [availableMonths]);
 
-      if (!response.ok) {
-        throw new Error('Lỗi xuất báo cáo doanh thu');
+  const latestInvoiceMonth = availableMonths[0] || new Date().toISOString().slice(0, 7);
+
+  // Filter state
+  const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
+  const [selectedYear, setSelectedYear] = useState<string>(latestInvoiceMonth.slice(0, 4));
+  const [selectedMonthNum, setSelectedMonthNum] = useState<string>(latestInvoiceMonth.slice(5, 7)); // '01'..'12' or 'all'
+  const [selectedQuarter, setSelectedQuarter] = useState<string>(`${latestInvoiceMonth.slice(0, 4)}-Q4`);
+  const [dateRange, setDateRange] = useState<{ start: string; end: string }>({ start: '', end: '' });
+
+  const [methodFilter, setMethodFilter] = useState<MethodFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortField, setSortField] = useState<SortField>('room');
+  const [sortAsc, setSortAsc] = useState<boolean>(true);
+
+  // Quick inline payment/edit state (for sync testing & rapid reconciliation)
+  const [quickPayId, setQuickPayId] = useState<string | null>(null);
+  const [quickPayMethod, setQuickPayMethod] = useState<PaymentMethod>('transfer');
+  const [quickPayDate, setQuickPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [isUpdatingInv, setIsUpdatingInv] = useState<boolean>(false);
+
+  // Export status feedback
+  const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+
+  const showFeedback = (msg: string) => {
+    setFeedbackMsg(msg);
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  // Enrich each invoice with resolved Room & Tenant details
+  const enrichedInvoices = useMemo(() => {
+    return invoices.map(inv => {
+      const room = rooms.find(r => r.id === inv.roomId);
+      const tenant =
+        tenants.find(t => t.id === inv.tenantId) ||
+        (inv.tenantId === 'unknown' || !inv.tenantId ? tenants.find(t => t.roomId === inv.roomId) : undefined) ||
+        tenants.find(t => t.roomId === inv.roomId);
+
+      const roomNumber = room?.number || '';
+      const roomLabel = room
+        ? `Phòng ${room.number}`
+        : inv.otherDesc || (inv.roomId === 'q1-transfer' ? 'Doanh thu chuyển tiếp Q1' : inv.roomId);
+
+      const tenantName =
+        tenant?.name ||
+        (inv.roomId === 'q1-transfer' ? 'Doanh thu chuyển giao Q1' : room ? 'Chưa gán khách' : 'Khách vãng lai');
+
+      const rent = Number(inv.rent) || 0;
+      const water = Number(inv.water) || 0;
+      const other = Number(inv.other) || 0;
+      const extras = water + other;
+      const total =
+        inv.total !== undefined && inv.total !== null && Number.isFinite(Number(inv.total))
+          ? Number(inv.total)
+          : rent + extras;
+
+      return {
+        raw: inv,
+        id: inv.id,
+        month: inv.month || '',
+        roomId: inv.roomId,
+        roomNumber,
+        roomLabel,
+        tenantName: tenantName.trim(),
+        rent,
+        water,
+        other,
+        extras,
+        total,
+        status: inv.status,
+        paymentMethod: inv.paymentMethod,
+        paymentDate: inv.paymentDate || '',
+        dueDate: inv.dueDate || '',
+        issueDate: inv.issueDate || '',
+      };
+    });
+  }, [invoices, rooms, tenants]);
+
+  // Step 1: Filter by Period (used for period-wide KPI cards & payment breakdown)
+  const periodInvoices = useMemo(() => {
+    return enrichedInvoices.filter(item => {
+      if (periodMode === 'all') return true;
+      if (periodMode === 'month') {
+        if (!item.month) return false;
+        if (selectedMonthNum === 'all') {
+          return item.month.startsWith(`${selectedYear}-`);
+        }
+        return item.month === `${selectedYear}-${selectedMonthNum}`;
+      }
+      if (periodMode === 'quarter') {
+        const [qYear, qPart] = selectedQuarter.split('-');
+        if (!item.month.startsWith(`${qYear}-`)) return false;
+        const mNum = parseInt(item.month.split('-')[1], 10);
+        if (qPart === 'Q1') return mNum >= 1 && mNum <= 3;
+        if (qPart === 'Q2') return mNum >= 4 && mNum <= 6;
+        if (qPart === 'Q3') return mNum >= 7 && mNum <= 9;
+        if (qPart === 'Q4') return mNum >= 10 && mNum <= 12;
+        return true;
+      }
+      if (periodMode === 'range') {
+        const targetDate = item.paymentDate || item.issueDate || (item.month ? `${item.month}-01` : '');
+        if (!targetDate) return false;
+        if (dateRange.start && targetDate < dateRange.start) return false;
+        if (dateRange.end && targetDate > dateRange.end) return false;
+        return true;
+      }
+      return true;
+    });
+  }, [enrichedInvoices, periodMode, selectedYear, selectedMonthNum, selectedQuarter, dateRange]);
+
+  // Step 2: Apply Search, Payment Method, and Status filters for Table
+  const filteredRows = useMemo(() => {
+    const q = normalizeVi(searchQuery);
+    const list = periodInvoices.filter(item => {
+      if (statusFilter === 'paid' && item.status !== 'paid') return false;
+      if (statusFilter === 'unpaid' && item.status === 'paid') return false;
+
+      if (methodFilter !== 'all') {
+        if (item.status !== 'paid') return false;
+        if (item.paymentMethod !== methodFilter) return false;
       }
 
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `Bao_Cao_Thue_Va_Doanh_Thu_${period || 'Ky_moi'}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error(error);
-      alert("Lỗi xuất báo cáo thuế");
-    } finally {
-      setIsExporting(false);
+      if (q) {
+        const haystack = normalizeVi(
+          `${item.roomNumber} ${item.roomLabel} ${item.tenantName} ${getPaymentMethodLabel(item.paymentMethod)} ${formatDate(item.paymentDate)}`
+        );
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Sort
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'room') {
+        const numA = a.roomNumber || 'zzz';
+        const numB = b.roomNumber || 'zzz';
+        cmp = numA.localeCompare(numB, 'vi', { numeric: true });
+        if (cmp === 0) cmp = b.month.localeCompare(a.month);
+      } else if (sortField === 'date') {
+        const dateA = a.paymentDate || a.dueDate || a.month || '';
+        const dateB = b.paymentDate || b.dueDate || b.month || '';
+        cmp = dateA.localeCompare(dateB);
+      } else if (sortField === 'amount') {
+        cmp = a.total - b.total;
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [periodInvoices, statusFilter, methodFilter, searchQuery, sortField, sortAsc]);
+
+  // KPI Metrics (from periodInvoices filtered by searchQuery so period totals are accurate and clear)
+  const kpiMetrics = useMemo(() => {
+    const q = normalizeVi(searchQuery);
+    const base = q
+      ? periodInvoices.filter(item =>
+          normalizeVi(`${item.roomNumber} ${item.roomLabel} ${item.tenantName}`).includes(q)
+        )
+      : periodInvoices;
+
+    const paidItems = base.filter(i => i.status === 'paid');
+    const unpaidItems = base.filter(i => i.status !== 'paid');
+
+    const totalRevenue = paidItems.reduce((s, i) => s + i.total, 0);
+    const totalPaidRent = paidItems.reduce((s, i) => s + i.rent, 0);
+    const totalPaidExtras = paidItems.reduce((s, i) => s + i.extras, 0);
+
+    const transferItems = paidItems.filter(i => i.paymentMethod === 'transfer');
+    const cashItems = paidItems.filter(i => i.paymentMethod === 'cash');
+    const ewalletItems = paidItems.filter(i => i.paymentMethod === 'ewallet');
+
+    const transferTotal = transferItems.reduce((s, i) => s + i.total, 0);
+    const cashTotal = cashItems.reduce((s, i) => s + i.total, 0);
+    const ewalletTotal = ewalletItems.reduce((s, i) => s + i.total, 0);
+
+    const pendingTotal = unpaidItems.reduce((s, i) => s + i.total, 0);
+
+    const paidRoomsCount = new Set(paidItems.map(i => i.roomId)).size;
+    const unpaidRoomsCount = new Set(unpaidItems.map(i => i.roomId)).size;
+    const totalCount = base.length;
+    const collectionRate = totalCount > 0 ? Math.round((paidItems.length / totalCount) * 100) : 0;
+
+    return {
+      totalRevenue,
+      totalPaidRent,
+      totalPaidExtras,
+      transferTotal,
+      transferCount: transferItems.length,
+      cashTotal,
+      cashCount: cashItems.length,
+      ewalletTotal,
+      ewalletCount: ewalletItems.length,
+      paidCount: paidItems.length,
+      paidRoomsCount,
+      unpaidCount: unpaidItems.length,
+      unpaidRoomsCount,
+      pendingTotal,
+      totalCount,
+      collectionRate,
+    };
+  }, [periodInvoices, searchQuery]);
+
+  // Table Footer Sums (exact sum of visible filteredRows)
+  const tableTotals = useMemo(() => {
+    const sumRent = filteredRows.reduce((s, r) => s + r.rent, 0);
+    const sumExtras = filteredRows.reduce((s, r) => s + r.extras, 0);
+    const sumTotal = filteredRows.reduce((s, r) => s + r.total, 0);
+    const sumPaid = filteredRows.filter(r => r.status === 'paid').reduce((s, r) => s + r.total, 0);
+    const sumUnpaid = filteredRows.filter(r => r.status !== 'paid').reduce((s, r) => s + r.total, 0);
+    return { sumRent, sumExtras, sumTotal, sumPaid, sumUnpaid };
+  }, [filteredRows]);
+
+  // Period Display Label
+  const periodLabel = useMemo(() => {
+    if (periodMode === 'all') return 'Tất cả các kỳ';
+    if (periodMode === 'month') {
+      return selectedMonthNum === 'all'
+        ? `Cả năm ${selectedYear}`
+        : `Tháng ${parseInt(selectedMonthNum, 10)}/${selectedYear}`;
+    }
+    if (periodMode === 'quarter') {
+      const [y, q] = selectedQuarter.split('-');
+      return `${q} / ${y}`;
+    }
+    if (periodMode === 'range') {
+      return `Từ ${dateRange.start ? formatDate(dateRange.start) : '...'} đến ${dateRange.end ? formatDate(dateRange.end) : '...'}`;
+    }
+    return '';
+  }, [periodMode, selectedYear, selectedMonthNum, selectedQuarter, dateRange]);
+
+  // Chart 1: Monthly Revenue across selectedYear (100% real data)
+  const monthlyChartData = useMemo(() => {
+    const targetYear = periodMode === 'quarter' ? selectedQuarter.split('-')[0] : selectedYear;
+    return Array.from({ length: 12 }, (_, idx) => {
+      const mStr = String(idx + 1).padStart(2, '0');
+      const ym = `${targetYear}-${mStr}`;
+      const monthInvoices = enrichedInvoices.filter(i => i.month === ym);
+      const paidRev = monthInvoices.filter(i => i.status === 'paid').reduce((s, i) => s + i.total, 0);
+      const pendingRev = monthInvoices.filter(i => i.status !== 'paid').reduce((s, i) => s + i.total, 0);
+      const exp = expenses
+        .filter(e => e.date && e.date.startsWith(ym))
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+
+      return {
+        name: `T${idx + 1}`,
+        monthKey: ym,
+        daThu: paidRev,
+        chuaThu: pendingRev,
+        chiPhi: exp,
+      };
+    });
+  }, [enrichedInvoices, expenses, periodMode, selectedQuarter, selectedYear]);
+
+  // Chart 2: Payment Method Breakdown for selected period
+  const methodChartData = useMemo(() => {
+    return [
+      { name: 'Chuyển khoản', value: kpiMetrics.transferTotal, color: '#38bdf8' },
+      { name: 'Tiền mặt', value: kpiMetrics.cashTotal, color: '#f59e0b' },
+      { name: 'Ví điện tử / QR', value: kpiMetrics.ewalletTotal, color: '#10b981' },
+    ].filter(d => d.value > 0);
+  }, [kpiMetrics]);
+
+  // Toggle sort handler
+  const handleToggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortField(field);
+      setSortAsc(field === 'room');
     }
   };
 
-  const handleExportPDF = () => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+  // Quick Mark Paid / Update Payment
+  const handleOpenQuickPay = (row: (typeof enrichedInvoices)[number]) => {
+    setQuickPayId(row.id);
+    setQuickPayMethod(row.paymentMethod || 'transfer');
+    setQuickPayDate(row.paymentDate || new Date().toISOString().split('T')[0]);
+  };
 
-    let html = `
+  const handleConfirmQuickPay = async (row: (typeof enrichedInvoices)[number]) => {
+    setIsUpdatingInv(true);
+    try {
+      if (row.status === 'paid') {
+        await updateInvoice(row.id, {
+          paymentMethod: quickPayMethod,
+          paymentDate: quickPayDate,
+        });
+        showFeedback(`Đã cập nhật thông tin thu tiền cho ${row.roomLabel}.`);
+      } else {
+        await payInvoice(row.id, quickPayMethod, quickPayDate);
+        showFeedback(`Đã xác nhận thu tiền ${row.roomLabel} (${getPaymentMethodLabel(quickPayMethod)}).`);
+      }
+      setQuickPayId(null);
+    } finally {
+      setIsUpdatingInv(false);
+    }
+  };
+
+  // Export CSV (UTF-8 BOM so Vietnamese opens cleanly in Excel)
+  const handleExportCSV = () => {
+    const headers = [
+      'STT',
+      'Kỳ hóa đơn',
+      'Số phòng',
+      'Tên người thuê',
+      'Tiền thuê phòng (VNĐ)',
+      'Phụ thu / DV (VNĐ)',
+      'Tổng hóa đơn (VNĐ)',
+      'Hình thức thu',
+      'Ngày thu tiền',
+      'Trạng thái',
+    ];
+
+    const escapeCsv = (val: string | number) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const rows = filteredRows.map((r, idx) => [
+      idx + 1,
+      r.month,
+      r.roomLabel,
+      r.tenantName,
+      r.rent,
+      r.extras,
+      r.total,
+      r.status === 'paid' ? getPaymentMethodLabel(r.paymentMethod) : '-',
+      r.status === 'paid' && r.paymentDate ? formatDate(r.paymentDate) : 'Chưa thu',
+      r.status === 'paid' ? 'Đã thu' : r.status === 'overdue' ? 'Quá hạn' : 'Chờ thu',
+    ]);
+
+    rows.push([
+      '',
+      'TỔNG CỘNG',
+      `${filteredRows.length} hóa đơn`,
+      '',
+      tableTotals.sumRent,
+      tableTotals.sumExtras,
+      tableTotals.sumTotal,
+      `Đã thu: ${formatVND(tableTotals.sumPaid)}`,
+      `Còn nợ: ${formatVND(tableTotals.sumUnpaid)}`,
+      '',
+    ]);
+
+    const csvContent =
+      '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows.map(row => row.map(escapeCsv).join(','))].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `Bao_Cao_Doanh_Thu_${periodLabel.replace(/[^\w\d]+/g, '_')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showFeedback('Đã tải xuống báo cáo CSV.');
+  };
+
+  // Export Excel (.xlsx) directly via ExcelJS
+  const handleExportExcel = async () => {
+    try {
+      setIsExportingExcel(true);
+      const workbook = new ExcelJS.Workbook();
+      const ws = workbook.addWorksheet('Báo Cáo Doanh Thu');
+
+      const titleRow = ws.addRow([`BÁO CÁO DOANH THU HÓA ĐƠN HÀNG THÁNG — ${periodLabel.toUpperCase()}`]);
+      ws.mergeCells('A1:J1');
+      titleRow.getCell(1).font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FF0F172A' } };
+      titleRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+      ws.getRow(1).height = 32;
+
+      ws.addRow([
+        `Tổng đã thu: ${formatVND(kpiMetrics.totalRevenue)}`,
+        '',
+        `Chuyển khoản: ${formatVND(kpiMetrics.transferTotal)}`,
+        '',
+        `Tiền mặt: ${formatVND(kpiMetrics.cashTotal)}`,
+        '',
+        `Ví điện tử/QR: ${formatVND(kpiMetrics.ewalletTotal)}`,
+        '',
+        `Còn công nợ: ${formatVND(kpiMetrics.pendingTotal)}`,
+        '',
+      ]);
+
+      const headers = [
+        'STT',
+        'Kỳ HĐ',
+        'Số phòng',
+        'Tên người thuê',
+        'Tiền thuê phòng (đ)',
+        'Phụ thu / DV (đ)',
+        'Tổng hóa đơn (đ)',
+        'Hình thức thu',
+        'Ngày thu tiền',
+        'Trạng thái',
+      ];
+      const headerRow = ws.addRow(headers);
+      headerRow.height = 26;
+      headerRow.eachCell(cell => {
+        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      });
+
+      filteredRows.forEach((r, idx) => {
+        const row = ws.addRow([
+          idx + 1,
+          r.month,
+          r.roomLabel,
+          r.tenantName,
+          r.rent,
+          r.extras,
+          r.total,
+          r.status === 'paid' ? getPaymentMethodLabel(r.paymentMethod) : '-',
+          r.status === 'paid' && r.paymentDate ? formatDate(r.paymentDate) : 'Chưa thu',
+          r.status === 'paid' ? 'Đã thu' : r.status === 'overdue' ? 'Quá hạn' : 'Chờ thu',
+        ]);
+        row.getCell(5).numFmt = '#,##0';
+        row.getCell(6).numFmt = '#,##0';
+        row.getCell(7).numFmt = '#,##0';
+      });
+
+      const totalRow = ws.addRow([
+        '',
+        'TỔNG CỘNG',
+        `${filteredRows.length} hóa đơn`,
+        '',
+        tableTotals.sumRent,
+        tableTotals.sumExtras,
+        tableTotals.sumTotal,
+        `Đã thu: ${formatVND(tableTotals.sumPaid)}`,
+        `Còn nợ: ${formatVND(tableTotals.sumUnpaid)}`,
+        '',
+      ]);
+      totalRow.eachCell((cell, colNum) => {
+        cell.font = { name: 'Arial', size: 10, bold: true };
+        cell.border = { top: { style: 'double' }, bottom: { style: 'thin' } };
+        if (colNum >= 5 && colNum <= 7) {
+          cell.numFmt = '#,##0';
+        }
+      });
+
+      const widths = [6, 12, 16, 24, 20, 18, 20, 18, 16, 14];
+      widths.forEach((w, idx) => {
+        ws.getColumn(idx + 1).width = w;
+      });
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Bao_Cao_Doanh_Thu_${periodLabel.replace(/[^\w\d]+/g, '_')}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showFeedback('Đã xuất file Excel (.xlsx) thành công.');
+    } catch (err) {
+      console.error('Export Excel error:', err);
+      showFeedback('Không thể xuất file Excel. Vui lòng thử lại.');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  // Print / Save PDF via hidden iframe (avoids window.open)
+  const handlePrintReport = () => {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const rowsHtml = filteredRows
+      .map(
+        (r, idx) => `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>${r.month}</td>
+        <td><strong>${r.roomLabel}</strong></td>
+        <td>${r.tenantName}</td>
+        <td style="text-align:right;">${r.rent.toLocaleString('vi-VN')} đ</td>
+        <td style="text-align:right;">${r.extras.toLocaleString('vi-VN')} đ</td>
+        <td style="text-align:right;"><strong>${r.total.toLocaleString('vi-VN')} đ</strong></td>
+        <td>${r.status === 'paid' ? getPaymentMethodLabel(r.paymentMethod) : '-'}</td>
+        <td>${r.status === 'paid' && r.paymentDate ? formatDate(r.paymentDate) : 'Chưa thu'}</td>
+        <td>${r.status === 'paid' ? 'Đã thu' : r.status === 'overdue' ? 'Quá hạn' : 'Chờ thu'}</td>
+      </tr>`
+      )
+      .join('');
+
+    const html = `
+      <!doctype html>
       <html>
         <head>
-          <title>${reportTitle}</title>
+          <meta charset="utf-8" />
+          <title>Báo Cáo Doanh Thu - ${periodLabel}</title>
           <style>
-            body { font-family: Arial, sans-serif; color: #1e293b; padding: 20px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-            th, td { border: 1px solid #cbd5e1; padding: 10px; text-align: left; font-size: 13px; }
-            th { background-color: #f1f5f9; font-weight: bold; }
-            .header { text-align: center; margin-bottom: 35px; border-bottom: 2px solid #38bdf8; padding-bottom: 15px; }
-            .title { color: #0f172a; font-size: 24px; font-weight: bold; margin: 0; }
-            .period { color: #64748b; font-size: 14px; margin-top: 5px; }
-            .summary { margin-top: 30px; border: 1px solid #cbd5e1; padding: 15px; border-radius: 6px; background-color: #f8fafc; }
-            .summary h4 { margin: 0 0 10px 0; color: #0284c7; }
-            .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; font-size: 14px; }
-            .currency { font-weight: bold; color: #10b981; }
-            .tax-lbl { color: #ef4444; font-weight: bold; }
+            body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; font-size: 12px; }
+            h1 { margin: 0 0 4px 0; font-size: 20px; }
+            .sub { color: #475569; margin-bottom: 16px; font-size: 13px; }
+            .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+            .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+            .kpi-lbl { font-size: 11px; color: #64748b; margin-bottom: 4px; }
+            .kpi-val { font-size: 15px; font-weight: bold; color: #0f172a; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            th, td { border: 1px solid #cbd5e1; padding: 7px 8px; font-size: 11px; }
+            th { background: #f1f5f9; text-align: left; font-weight: bold; }
+            tfoot td { background: #f8fafc; font-weight: bold; border-top: 2px solid #334155; }
+            .footer { margin-top: 24px; display: flex; justify-content: space-between; color: #64748b; font-size: 11px; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <h1 class="title">${reportTitle}</h1>
-            <div class="period">Kỳ báo cáo: ${filterMode === 'period' ? period : `Từ ${dateRange.start} đến ${dateRange.end}`}</div>
+          <h1>BÁO CÁO DOANH THU HÓA ĐƠN HÀNG THÁNG</h1>
+          <div class="sub">Kỳ báo cáo: <strong>${periodLabel}</strong> · Ngày in: ${new Date().toLocaleDateString('vi-VN')}</div>
+          <div class="kpis">
+            <div class="kpi"><div class="kpi-lbl">Tổng doanh thu đã thu</div><div class="kpi-val">${formatVND(kpiMetrics.totalRevenue)}</div></div>
+            <div class="kpi"><div class="kpi-lbl">Chuyển khoản / Tiền mặt</div><div class="kpi-val">${formatVND(kpiMetrics.transferTotal)} / ${formatVND(kpiMetrics.cashTotal)}</div></div>
+            <div class="kpi"><div class="kpi-lbl">Đã thu</div><div class="kpi-val">${kpiMetrics.paidCount} HĐ (${kpiMetrics.paidRoomsCount} phòng)</div></div>
+            <div class="kpi"><div class="kpi-lbl">Chưa thu / Công nợ</div><div class="kpi-val">${kpiMetrics.unpaidCount} HĐ (${formatVND(kpiMetrics.pendingTotal)})</div></div>
           </div>
           <table>
             <thead>
               <tr>
-                <th>STT</th>
+                <th style="text-align:center;">STT</th>
+                <th>Kỳ HĐ</th>
                 <th>Số phòng</th>
-                <th>Người thuê</th>
-                <th>Tháng</th>
-                <th>Ngày nhận tiền</th>
-                <th>Tổng thu (Doanh thu)</th>
-                <th>Thuế GTGT (5%)</th>
-                <th>Thuế TNCN (5%)</th>
-                <th>Tổng tiền thuế</th>
+                <th>Tên người thuê</th>
+                <th style="text-align:right;">Tiền thuê</th>
+                <th style="text-align:right;">Phụ thu / DV</th>
+                <th style="text-align:right;">Tổng hóa đơn</th>
+                <th>Hình thức thu</th>
+                <th>Ngày thu tiền</th>
                 <th>Trạng thái</th>
               </tr>
             </thead>
-            <tbody>
-    `;
-
-    let totalRevenue = 0;
-    let totalGTGT = 0;
-    let totalTNCN = 0;
-    let totalTaxAmount = 0;
-
-    filteredInvoices.forEach((inv, index) => {
-      const room = rooms.find(r => r.id === inv.roomId);
-      const tenant = tenants.find(t => t.roomId === inv.roomId) || tenants.find(t => t.id === inv.tenantId);
-      const actualPaid = inv.status === 'paid' ? inv.total : 0;
-      const taxRate = 0.05;
-
-      let gtgt = 0;
-      let tncn = 0;
-      let totalTax = 0;
-
-      if (actualPaid > 0) {
-        gtgt = Math.round(actualPaid * taxRate);
-        tncn = Math.round(actualPaid * taxRate);
-        totalTax = gtgt + tncn;
-      }
-
-      totalRevenue += actualPaid;
-      totalGTGT += gtgt;
-      totalTNCN += tncn;
-      totalTaxAmount += totalTax;
-
-      html += `
-        <tr>
-          <td>${index + 1}</td>
-          <td>P.${room?.number || ''}</td>
-          <td>${tenant?.name || 'Trống'}</td>
-          <td>${inv.month}</td>
-          <td>${inv.paymentDate || inv.issueDate || '-'}</td>
-          <td>${actualPaid.toLocaleString()} đ</td>
-          <td>${gtgt.toLocaleString()} đ</td>
-          <td>${tncn.toLocaleString()} đ</td>
-          <td>${totalTax.toLocaleString()} đ</td>
-          <td>${inv.status === 'paid' ? 'Đã thu' : 'Chưa thu'}</td>
-        </tr>
-      `;
-    });
-
-    html += `
-            </tbody>
+            <tbody>${rowsHtml}</tbody>
+            <tfoot>
+              <tr>
+                <td colspan="4">TỔNG CỘNG (${filteredRows.length} hóa đơn)</td>
+                <td style="text-align:right;">${tableTotals.sumRent.toLocaleString('vi-VN')} đ</td>
+                <td style="text-align:right;">${tableTotals.sumExtras.toLocaleString('vi-VN')} đ</td>
+                <td style="text-align:right;">${tableTotals.sumTotal.toLocaleString('vi-VN')} đ</td>
+                <td colspan="3">Đã thu: ${formatVND(tableTotals.sumPaid)} · Còn nợ: ${formatVND(tableTotals.sumUnpaid)}</td>
+              </tr>
+            </tfoot>
           </table>
-
-          <div class="summary">
-            <h4>Báo Cáo Thuế &amp; Doanh Thu Tổng Hợp</h4>
-            <div class="summary-grid">
-              <div>Tổng doanh thu thực tế nhận: <span class="currency">${totalRevenue.toLocaleString()} đ</span></div>
-              <div>Tổng thuế GTGT (5%): <span class="tax-lbl">${totalGTGT.toLocaleString()} đ</span></div>
-              <div>Tổng thuế TNCN (5%): <span class="tax-lbl">${totalTNCN.toLocaleString()} đ</span></div>
-              <div style="grid-column: span 3; border-top: 1px solid #cbd5e1; padding-top: 10px; font-weight: bold;">
-                TỔNG THUẾ PHẢI NỘP NHÀ NƯỚC: <span class="tax-lbl" style="font-size: 16px;">${totalTaxAmount.toLocaleString()} đ</span>
-              </div>
-            </div>
-          </div>
-
-          <div style="margin-top: 40px; display: flex; justify-content: space-between; font-size: 13px; color: #64748b;">
+          <div class="footer">
+            <div>Nguồn dữ liệu: Hóa đơn hàng tháng</div>
             <div>Người lập báo cáo: Ban Quản Trị</div>
-            <div>Ngày xuất báo cáo: ${new Date().toLocaleDateString('vi-VN')}</div>
           </div>
-
-          <script>
-            window.onload = function() {
-              window.print();
-            }
-          </script>
         </body>
       </html>
     `;
 
-    printWindow.document.write(html);
-    printWindow.document.close();
-  };
-
-  // Filter data based on selected period or range
-  const filteredInvoices = invoices.filter(inv => {
-    if (filterMode === 'period') {
-       if (period.includes('Q')) {
-          const [year, q] = period.split('-');
-          const [y, m] = inv.month.split('-');
-          if (y !== year) return false;
-          const month = parseInt(m);
-          if (q === 'Q1') return month >= 1 && month <= 3;
-          if (q === 'Q2') return month >= 4 && month <= 6;
-          if (q === 'Q3') return month >= 7 && month <= 9;
-          if (q === 'Q4') return month >= 10 && month <= 12;
-       } else {
-          return inv.month === period;
-       }
-    } else { 
-       const targetDate = inv.paymentDate || inv.issueDate || `${inv.month}-01`;
-       if (dateRange.start && targetDate < dateRange.start) return false;
-       if (dateRange.end && targetDate > dateRange.end) return false;
-    }
-    return true;
-  });
-
-  const filteredExpenses = expenses.filter(exp => {
-    if (filterMode === 'period') {
-       if (period.includes('Q')) {
-          const [year, q] = period.split('-');
-          const [y, m, d] = exp.date.split('-');
-          if (y !== year) return false;
-          const month = parseInt(m);
-          if (q === 'Q1') return month >= 1 && month <= 3;
-          if (q === 'Q2') return month >= 4 && month <= 6;
-          if (q === 'Q3') return month >= 7 && month <= 9;
-          if (q === 'Q4') return month >= 10 && month <= 12;
-       } else {
-          return exp.date.startsWith(period);
-       }
-    } else {
-       if (dateRange.start && exp.date < dateRange.start) return false;
-       if (dateRange.end && exp.date > dateRange.end) return false;
-    }
-    return true;
-  });
-
-  const monthlyRevenue = filteredInvoices
-    .filter(inv => inv.status === 'paid')
-    .reduce((acc, inv) => acc + inv.total, 0);
-
-  const monthlyExpenses = filteredExpenses.reduce((acc, exp) => acc + exp.amount, 0);
-  
-  const profit = monthlyRevenue - monthlyExpenses;
-
-  // Chart Data (dynamic based on available months)
-  const getFinancialData = () => {
-    // Generate months from available data or fallback defaults
-    const invoiceMonths = invoices.map(i => i.month);
-    const expenseMonths = expenses.map(e => e.date.substring(0, 7));
-    const allMonths = Array.from(new Set([...invoiceMonths, ...expenseMonths, '2026-04', '2026-05', '2026-06'])).sort();
-    
-    // Filter months to show based on selected filter if applicable
-    let displayMonths = allMonths;
-    if (filterMode === 'period') {
-       if (period.includes('Q')) {
-          const [year, q] = period.split('-');
-          displayMonths = allMonths.filter(m => {
-             if (!m.startsWith(year)) return false;
-             const month = parseInt(m.split('-')[1]);
-             if (q === 'Q1') return month >= 1 && month <= 3;
-             if (q === 'Q2') return month >= 4 && month <= 6;
-             if (q === 'Q3') return month >= 7 && month <= 9;
-             if (q === 'Q4') return month >= 10 && month <= 12;
-             return false;
-          });
-       } else {
-          // just show the selected month
-          displayMonths = [period];
-       }
-    } else if (filterMode === 'range') {
-       displayMonths = allMonths.filter(m => {
-          const mDate = `${m}-01`;
-          if (dateRange.start && Object.assign(new Date(mDate), {}).getTime() < new Date(dateRange.start.substring(0, 7) + '-01').getTime()) return false;
-          if (dateRange.end && Object.assign(new Date(mDate), {}).getTime() > new Date(dateRange.end.substring(0, 7) + '-01').getTime()) return false;
-          return true;
-       });
-    }
-
-    if (displayMonths.length === 0) displayMonths = [period];
-
-    return displayMonths.map((m) => {
-      const realThu = invoices.filter(i => i.month === m && i.status === 'paid').reduce((a, b) => a + b.total, 0);
-      const realChi = expenses.filter(e => e.date.startsWith(m)).reduce((a, b) => a + b.amount, 0);
-      
-      let mockThu = 0;
-      let mockChi = 0;
-      if (m === '2026-04') { mockThu = 210000000; mockChi = 60000000; }
-      else if (m === '2026-05') { mockThu = 230000000; mockChi = 70000000; }
-      else if (m === '2026-06') { mockThu = 250000000; mockChi = 80000000; }
-
-      return {
-        name: `T${parseInt(m.split('-')[1])}/${m.split('-')[0].substring(2)}`,
-        thu: realThu > 0 || m > '2026-06' ? realThu : mockThu,
-        chi: realChi > 0 || m > '2026-06' ? realChi : mockChi,
-      };
-    });
-  };
-
-  const financialData = getFinancialData();
-
-  const expenseCategoryData = [
-    { name: 'Lương', value: filteredExpenses.filter(e => e.category === 'salary').reduce((a, b) => a + b.amount, 0) },
-    { name: 'Vệ sinh', value: filteredExpenses.filter(e => e.category === 'cleaning').reduce((a, b) => a + b.amount, 0) },
-    { name: 'Công cụ', value: filteredExpenses.filter(e => e.category === 'tools').reduce((a, b) => a + b.amount, 0) },
-    { name: 'Vận hành', value: filteredExpenses.filter(e => e.category === 'operation').reduce((a, b) => a + b.amount, 0) },
-    { name: 'Bảo trì', value: filteredExpenses.filter(e => e.category === 'maintenance').reduce((a, b) => a + b.amount, 0) },
-    { name: 'Lãi vay', value: filteredExpenses.filter(e => e.category === 'interest').reduce((a, b) => a + b.amount, 0) },
-  ].filter(d => d.value > 0);
-
-  const totalExpenseFiltered = expenseCategoryData.reduce((sum, item) => sum + item.value, 0);
-
-  const COLORS = ['#38bdf8', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#818cf8'];
-
-  const maintenanceHistory = issues.filter(i => i.type === 'repair');
-  const cleaningHistory = issues.filter(i => i.status === 'resolved' && i.type === 'cleaning');
-
-  const formatNumber = (num: number) => {
-    if (num >= 1000000) return parseFloat((num / 1000000).toFixed(1)) + 'M';
-    if (num >= 1000) return parseFloat((num / 1000).toFixed(1)) + 'K';
-    return num.toString();
-  };
-
-  const renderCustomizedLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, value, index }: any) => {
-    const RADIAN = Math.PI / 180;
-    const radius = innerRadius + (outerRadius - innerRadius) * 0.6;
-    const x = cx + radius * Math.cos(-midAngle * RADIAN);
-    const y = cy + radius * Math.sin(-midAngle * RADIAN);
-    
-    if (pieFormat === 'percent' && totalExpenseFiltered > 0) {
-      const percentage = (value / totalExpenseFiltered) * 100;
-      if (percentage < 3) return null;
-      return (
-        <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" fontSize="10px" fontWeight="bold">
-          {`${percentage.toFixed(1)}%`}
-        </text>
-      );
-    } else {
-      if (value === 0) return null;
-      return (
-        <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" fontSize="10px" fontWeight="bold">
-          {formatNumber(value)}
-        </text>
-      );
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(html);
+      doc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => {
+          if (iframe.parentNode) document.body.removeChild(iframe);
+        }, 1000);
+      }, 250);
     }
   };
+
+  const formatShortAxis = (num: number) => {
+    if (num >= 1_000_000) return `${parseFloat((num / 1_000_000).toFixed(1))}M`;
+    if (num >= 1_000) return `${parseFloat((num / 1_000).toFixed(0))}K`;
+    return String(num);
+  };
+
+  // Secondary operations tab data
+  const repairIssues = useMemo(() => issues.filter(i => i.type === 'repair'), [issues]);
+  const cleaningHistory = useMemo(
+    () => issues.filter(i => i.status === 'resolved' && i.type === 'cleaning'),
+    [issues]
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-[#f8fafc] flex items-center gap-2">
-          <FileBarChart className="text-[#38bdf8]" /> Báo cáo Tổng hợp
-        </h1>
-        <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2">
-          <div className="bg-[#1e293b] border border-[#334155] rounded-lg p-1 flex">
-            <button 
-              onClick={() => setFilterMode('period')}
-              className={`px-3 py-1 text-xs font-medium rounded transition-colors ${filterMode === 'period' ? 'bg-[#38bdf8]/20 text-[#38bdf8]' : 'text-[#94a3b8] hover:text-[#f8fafc]'}`}
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <h1 className="text-2xl font-bold text-[#f8fafc] flex items-center gap-2.5 tracking-tight">
+            <FileBarChart className="text-[#38bdf8]" size={24} />
+            Báo cáo Doanh thu
+          </h1>
+          <p className="text-sm text-[#94a3b8] mt-1">
+            Tổng hợp trực tiếp từ danh sách hóa đơn hàng tháng · Tự động đồng bộ theo thời gian thực
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {/* Sub-tabs */}
+          <div className="flex items-center gap-1 p-1 bg-[#0f172a]/80 rounded-lg border border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveTab('revenue')}
+              className={cn(
+                'px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                activeTab === 'revenue'
+                  ? 'bg-[#38bdf8] text-[#0f172a]'
+                  : 'text-[#94a3b8] hover:text-[#f8fafc]'
+              )}
             >
-              Quý / Tháng
+              Doanh thu Hóa đơn
             </button>
-            <button 
-              onClick={() => setFilterMode('range')}
-              className={`px-3 py-1 text-xs font-medium rounded transition-colors ${filterMode === 'range' ? 'bg-[#38bdf8]/20 text-[#38bdf8]' : 'text-[#94a3b8] hover:text-[#f8fafc]'}`}
+            <button
+              type="button"
+              onClick={() => setActiveTab('operations')}
+              className={cn(
+                'px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                activeTab === 'operations'
+                  ? 'bg-[#38bdf8] text-[#0f172a]'
+                  : 'text-[#94a3b8] hover:text-[#f8fafc]'
+              )}
             >
-              Khoảng ngày
+              Tổng hợp Vận hành
             </button>
           </div>
 
-          {filterMode === 'range' ? (
-            <div className="flex items-center gap-2 bg-[#1e293b] border border-[#334155] rounded-lg px-2 py-1">
-               <input 
-                type="date" 
-                value={dateRange.start}
-                onChange={(e) => setDateRange({...dateRange, start: e.target.value})}
-                className="bg-transparent text-xs text-[#f8fafc] outline-none max-w-[105px]"
-               />
-               <span className="text-[#64748b]">-</span>
-               <input 
-                type="date" 
-                value={dateRange.end}
-                onChange={(e) => setDateRange({...dateRange, end: e.target.value})}
-                className="bg-transparent text-xs text-[#f8fafc] outline-none max-w-[105px]"
-               />
+          {activeTab === 'revenue' && (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportCSV}
+                className="gap-1.5 text-xs text-[#cbd5e1] border-white/15 hover:bg-white/5 whitespace-nowrap cursor-pointer"
+              >
+                <Download size={14} />
+                Xuất CSV
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportExcel}
+                disabled={isExportingExcel}
+                className="gap-1.5 text-xs text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/10 whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet size={14} />
+                {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handlePrintReport}
+                className="gap-1.5 text-xs text-[#38bdf8] border-[#38bdf8]/40 hover:bg-[#38bdf8]/10 whitespace-nowrap cursor-pointer"
+              >
+                <Printer size={14} />
+                In / PDF
+              </Button>
             </div>
-          ) : (
-            <select 
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-              className="bg-[#1e293b] border border-[#334155] rounded-lg px-3 py-1.5 text-xs text-[#f8fafc] outline-none"
-            >
-              {/* Year 2025 */}
-              <option value="2025-Q1">Quý I / 2025</option>
-              <option value="2025-Q2">Quý II / 2025</option>
-              <option value="2025-Q3">Quý III / 2025</option>
-              <option value="2025-Q4">Quý IV / 2025</option>
-              <option value="2025-01">Tháng 1 / 2025</option>
-              <option value="2025-02">Tháng 2 / 2025</option>
-              <option value="2025-03">Tháng 3 / 2025</option>
-              <option value="2025-04">Tháng 4 / 2025</option>
-              <option value="2025-05">Tháng 5 / 2025</option>
-              <option value="2025-06">Tháng 6 / 2025</option>
-              <option value="2025-07">Tháng 7 / 2025</option>
-              <option value="2025-08">Tháng 8 / 2025</option>
-              <option value="2025-09">Tháng 9 / 2025</option>
-              <option value="2025-10">Tháng 10 / 2025</option>
-              <option value="2025-11">Tháng 11 / 2025</option>
-              <option value="2025-12">Tháng 12 / 2025</option>
-
-              {/* Year 2026 */}
-              <option value="2026-Q1">Quý I / 2026</option>
-              <option value="2026-Q2">Quý II / 2026</option>
-              <option value="2026-Q3">Quý III / 2026</option>
-              <option value="2026-Q4">Quý IV / 2026</option>
-              <option value="2026-01">Tháng 1 / 2026</option>
-              <option value="2026-02">Tháng 2 / 2026</option>
-              <option value="2026-03">Tháng 3 / 2026</option>
-              <option value="2026-04">Tháng 4 / 2026</option>
-              <option value="2026-05">Tháng 5 / 2026</option>
-              <option value="2026-06">Tháng 6 / 2026</option>
-              <option value="2026-07">Tháng 7 / 2026</option>
-              <option value="2026-08">Tháng 8 / 2026</option>
-              <option value="2026-09">Tháng 9 / 2026</option>
-              <option value="2026-10">Tháng 10 / 2026</option>
-              <option value="2026-11">Tháng 11 / 2026</option>
-              <option value="2026-12">Tháng 12 / 2026</option>
-
-              {/* Year 2027 */}
-              <option value="2027-Q1">Quý I / 2027</option>
-              <option value="2027-Q2">Quý II / 2027</option>
-              <option value="2027-Q3">Quý III / 2027</option>
-              <option value="2027-Q4">Quý IV / 2027</option>
-              <option value="2027-01">Tháng 1 / 2027</option>
-              <option value="2027-02">Tháng 2 / 2027</option>
-              <option value="2027-03">Tháng 3 / 2027</option>
-              <option value="2027-04">Tháng 4 / 2027</option>
-              <option value="2027-05">Tháng 5 / 2027</option>
-              <option value="2027-06">Tháng 6 / 2027</option>
-              <option value="2027-07">Tháng 7 / 2027</option>
-              <option value="2027-08">Tháng 8 / 2027</option>
-              <option value="2027-09">Tháng 9 / 2027</option>
-              <option value="2027-10">Tháng 10 / 2027</option>
-              <option value="2027-11">Tháng 11 / 2027</option>
-              <option value="2027-12">Tháng 12 / 2027</option>
-            </select>
           )}
-
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={handleExportPDF}>Xuất PDF</Button>
-            <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={isExporting}>
-              {isExporting ? 'Đang xuất...' : 'Xuất Excel'}
-            </Button>
-          </div>
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-[#10b981]/5 border-[#10b981]/20">
-          <CardContent className="p-6">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-[#94a3b8]">Tổng Doanh thu (Kỳ này)</p>
-                <h3 className="text-2xl font-bold text-[#10b981] mt-1">{monthlyRevenue.toLocaleString()}đ</h3>
-              </div>
-              <div className="p-2 bg-[#10b981]/10 rounded-lg text-[#10b981]"><TrendingUp size={20} /></div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#ef4444]/5 border-[#ef4444]/20">
-          <CardContent className="p-6">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-[#94a3b8]">Tổng Chi phí (Kỳ này)</p>
-                <h3 className="text-2xl font-bold text-[#ef4444] mt-1">{monthlyExpenses.toLocaleString()}đ</h3>
-              </div>
-              <div className="p-2 bg-[#ef4444]/10 rounded-lg text-[#ef4444]"><TrendingDown size={20} /></div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="bg-[#38bdf8]/5 border-[#38bdf8]/20">
-          <CardContent className="p-6">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="text-sm font-medium text-[#94a3b8]">Lợi nhuận ròng</p>
-                <h3 className="text-2xl font-bold text-[#38bdf8] mt-1">{profit.toLocaleString()}đ</h3>
-              </div>
-              <div className="p-2 bg-[#38bdf8]/10 rounded-lg text-[#38bdf8]"><DollarSign size={20} /></div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Inline Feedback Banner */}
+      {feedbackMsg && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-300">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 size={15} />
+            {feedbackMsg}
+          </span>
+          <button type="button" onClick={() => setFeedbackMsg(null)} className="hover:text-white cursor-pointer">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Financial Growth */}
-        <Card>
-          <div className="px-6 py-4 border-b border-[#334155] bg-[#0f172a]/50 flex justify-between items-center">
-            <h3 className="font-bold text-[#f8fafc]">Doanh thu Tháng 4 & Tháng 5</h3>
-            <div className="flex gap-2 text-xs">
-              <label className="flex items-center gap-1 text-[#94a3b8] cursor-pointer hover:text-[#f8fafc]">
-                 <input type="checkbox" checked={showLabels} onChange={e => setShowLabels(e.target.checked)} className="rounded border-[#334155] bg-transparent text-[#38bdf8] focus:ring-[#38bdf8]/50" /> Nhãn
-              </label>
-              <label className="flex items-center gap-1 text-[#94a3b8] cursor-pointer hover:text-[#f8fafc]">
-                 <input type="checkbox" checked={showTrendline} onChange={e => setShowTrendline(e.target.checked)} className="rounded border-[#334155] bg-transparent text-[#f59e0b] focus:ring-[#f59e0b]/50" /> Xu hướng
-              </label>
-            </div>
-          </div>
-          <CardContent className="p-6 h-[300px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={financialData} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorThu" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.9}/>
-                    <stop offset="95%" stopColor="#0284c7" stopOpacity={0.7}/>
-                  </linearGradient>
-                  <linearGradient id="colorTrend" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
-                  </linearGradient>
-                  <filter id="shadow" height="130%">
-                    <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#f59e0b" floodOpacity="0.3"/>
-                  </filter>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} opacity={0.3} />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#94a3b8', fontSize: 12}} tickFormatter={formatNumber} dx={-10} />
-                <Tooltip 
-                  formatter={(value: number) => `${value.toLocaleString()} đ`}
-                  contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px', color: '#f8fafc' }}
-                  itemStyle={{ fontSize: '12px' }}
-                />
-                <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: '12px', color: '#94a3b8' }} />
-                <Bar dataKey="thu" name="Doanh thu" fill="url(#colorThu)" radius={[6, 6, 0, 0]} maxBarSize={80}>
-                  {showLabels && <LabelList dataKey="thu" position="top" formatter={formatNumber} fill="#f8fafc" fontSize={12} fontWeight="bold" dy={-5} />}
-                </Bar>
-                {showTrendline && (
-                  <>
-                    <Area type="monotone" dataKey="thu" fill="url(#colorTrend)" stroke="none" />
-                    <Line type="monotone" dataKey="thu" name="Xu hướng" stroke="#f59e0b" strokeWidth={3} dot={{ r: 4, fill: "#1e293b", strokeWidth: 2, stroke: "#f59e0b" }} activeDot={{ r: 6 }} filter="url(#shadow)" />
-                  </>
-                )}
-              </ComposedChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Expense Breakdown */}
-        <Card>
-          <div className="px-6 py-4 border-b border-[#334155] bg-[#0f172a]/50 flex justify-between items-center">
-            <h3 className="font-bold text-[#f8fafc]">Cơ cấu Chi phí</h3>
-            <div className="flex bg-[#1e293b] p-0.5 rounded border border-[#334155]">
-               <button 
-                 onClick={() => setPieFormat('value')}
-                 className={`px-2 py-1 text-[10px] rounded transition-colors ${pieFormat === 'value' ? 'bg-[#38bdf8]/20 text-[#38bdf8] font-bold' : 'text-[#94a3b8] hover:text-[#f8fafc]'}`}
-               >Số tiền</button>
-               <button 
-                 onClick={() => setPieFormat('percent')}
-                 className={`px-2 py-1 text-[10px] rounded transition-colors ${pieFormat === 'percent' ? 'bg-[#38bdf8]/20 text-[#38bdf8] font-bold' : 'text-[#94a3b8] hover:text-[#f8fafc]'}`}
-               >Tỷ lệ %</button>
-            </div>
-          </div>
-          <CardContent className="p-6 h-[300px] flex items-center">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={expenseCategoryData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={100}
-                  paddingAngle={2}
-                  dataKey="value"
-                  labelLine={false}
-                  label={renderCustomizedLabel}
-                >
-                  {expenseCategoryData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+      {activeTab === 'revenue' && (
+        <div className="space-y-6">
+          {/* FILTER TOOLBAR */}
+          <div className="bg-[#1e293b]/80 border border-white/10 rounded-xl p-4 space-y-3.5">
+            <div className="flex flex-col xl:flex-row gap-3 justify-between">
+              {/* Period Mode & Selectors */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1 p-1 bg-[#0f172a] rounded-lg border border-white/10">
+                  {(
+                    [
+                      { id: 'month', label: 'Tháng / Năm' },
+                      { id: 'quarter', label: 'Theo Quý' },
+                      { id: 'range', label: 'Khoảng ngày' },
+                      { id: 'all', label: 'Tất cả' },
+                    ] as const
+                  ).map(m => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPeriodMode(m.id)}
+                      className={cn(
+                        'px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer',
+                        periodMode === m.id
+                          ? 'bg-[#38bdf8]/20 text-[#38bdf8]'
+                          : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                      )}
+                    >
+                      {m.label}
+                    </button>
                   ))}
-                </Pie>
-                <Tooltip 
-                  formatter={(value: number, name: string, props: any) => {
-                     if (pieFormat === 'percent' && totalExpenseFiltered > 0) {
-                        return [((value / totalExpenseFiltered) * 100).toFixed(1) + '%', name];
-                     }
-                     return [`${value.toLocaleString()} đ`, name];
-                  }}
-                  contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '8px' }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="w-1/3 space-y-2">
-              {expenseCategoryData.map((d, i) => (
-                <div key={d.name} className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[i % COLORS.length] }}></div>
-                  <span className="text-xs text-[#94a3b8]">{d.name}</span>
                 </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Revenue Report */}
-        <Card className="lg:col-span-2">
-          <div className="px-6 py-4 border-b border-[#334155] bg-[#0f172a]/50 flex justify-between items-center">
-            {isEditingTitle ? (
-              <input 
-                value={reportTitle} 
-                onChange={e => setReportTitle(e.target.value)} 
-                onBlur={() => setIsEditingTitle(false)}
-                onKeyDown={(e) => e.key === 'Enter' && setIsEditingTitle(false)}
-                className="bg-[#0f172a] border border-[#38bdf8] text-[#f8fafc] px-2 py-1 rounded text-sm font-semibold w-64 outline-none"
-                autoFocus
-              />
-            ) : (
-              <h3 
-                className="font-bold text-[#f8fafc] flex items-center gap-2 cursor-pointer hover:text-[#38bdf8] transition-colors"
-                onClick={() => setIsEditingTitle(true)}
-                title="Nhấn để sửa tiêu đề"
-              >
-                <DollarSign size={16} /> {reportTitle}
-              </h3>
-            )}
-            <span className="text-xs text-[#94a3b8]">{filteredInvoices.filter(i => i.status === 'paid').length} khoản thu</span>
-          </div>
-          <CardContent className="p-0">
-            <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-              <table className="w-full text-left">
-                <thead className="bg-[#0f172a] text-[#94a3b8] text-xs uppercase sticky top-0">
-                  <tr>
-                    <th className="px-6 py-3 font-medium">Kỳ thu</th>
-                    <th className="px-6 py-3 font-medium">Phòng</th>
-                    <th className="px-6 py-3 font-medium">Người thuê</th>
-                    <th className="px-6 py-3 font-medium">Đơn giá phòng</th>
-                    <th className="px-6 py-3 font-medium">Tổng thu</th>
-                    <th className="px-6 py-3 font-medium">Ngày nhận tiền</th>
-                    <th className="px-6 py-3 font-medium">Hình thức</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#334155]">
-                  {filteredInvoices.filter(i => i.status === 'paid').map(inv => (
-                    <tr key={inv.id} className="text-sm border-b border-[#334155]/50 hover:bg-[#334155]/10">
-                       <td className="px-6 py-3 text-[#94a3b8]">{inv.month}</td>
-                       <td className="px-6 py-3 text-[#f8fafc] font-medium">P.{rooms.find(r => r.id === inv.roomId)?.number}</td>
-                       <td className="px-6 py-3 text-[#94a3b8]">{tenants.find(t => t.roomId === inv.roomId || t.id === inv.tenantId)?.name || 'Trống'}</td>
-                       <td className="px-6 py-3 text-[#f8fafc]">{inv.rent.toLocaleString()}đ</td>
-                       <td className="px-6 py-3 text-[#10b981] font-bold">{inv.total.toLocaleString()}đ</td>
-                       <td className="px-6 py-3 text-[#94a3b8]">{inv.paymentDate || '-'}</td>
-                       <td className="px-6 py-3">
-                         {inv.paymentMethod === 'cash' ? <Badge variant="warning">Tiền mặt</Badge> : <Badge variant="info">Chuyển khoản</Badge>}
-                       </td>
-                    </tr>
-                  ))}
-                  {filteredInvoices.filter(i => i.status === 'paid').length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="px-6 py-8 text-center text-[#94a3b8] italic">Không có dữ liệu</td>
-                    </tr>
+                {periodMode === 'month' && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedMonthNum}
+                      onChange={e => setSelectedMonthNum(e.target.value)}
+                      className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs font-medium text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                    >
+                      <option value="all">Cả năm {selectedYear}</option>
+                      {Array.from({ length: 12 }, (_, idx) => {
+                        const m = String(idx + 1).padStart(2, '0');
+                        return (
+                          <option key={m} value={m}>
+                            Tháng {idx + 1}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <select
+                      value={selectedYear}
+                      onChange={e => setSelectedYear(e.target.value)}
+                      className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs font-medium text-[#f8fafc] focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                    >
+                      {availableYears.map(y => (
+                        <option key={y} value={y}>
+                          Năm {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {periodMode === 'quarter' && (
+                  <select
+                    value={selectedQuarter}
+                    onChange={e => setSelectedQuarter(e.target.value)}
+                    className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs font-medium text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                  >
+                    {availableYears.map(y => (
+                      <React.Fragment key={y}>
+                        <option value={`${y}-Q1`}>Quý I / {y}</option>
+                        <option value={`${y}-Q2`}>Quý II / {y}</option>
+                        <option value={`${y}-Q3`}>Quý III / {y}</option>
+                        <option value={`${y}-Q4`}>Quý IV / {y}</option>
+                      </React.Fragment>
+                    ))}
+                  </select>
+                )}
+
+                {periodMode === 'range' && (
+                  <div className="flex items-center gap-2 bg-[#0f172a] border border-white/10 rounded-lg px-3 py-1.5">
+                    <input
+                      type="date"
+                      value={dateRange.start}
+                      onChange={e => setDateRange(prev => ({ ...prev, start: e.target.value }))}
+                      className="bg-transparent text-xs text-[#f8fafc] focus:outline-none"
+                    />
+                    <span className="text-[#64748b]">–</span>
+                    <input
+                      type="date"
+                      value={dateRange.end}
+                      onChange={e => setDateRange(prev => ({ ...prev, end: e.target.value }))}
+                      className="bg-transparent text-xs text-[#f8fafc] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Search, Payment Method, Status */}
+              <div className="flex flex-wrap items-center gap-2.5 flex-1 xl:justify-end">
+                <div className="relative min-w-[220px] flex-1 xl:max-w-xs">
+                  <Search
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8] pointer-events-none"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Tìm số phòng (401) hoặc tên người thuê..."
+                    className="w-full pl-9 pr-8 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs text-[#f8fafc] placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8]"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-[#f8fafc] cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
                   )}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+                </div>
 
-        {/* Maintenance History */}
-        <Card className="lg:col-span-2">
-          <div className="px-6 py-4 border-b border-[#334155] bg-[#0f172a]/50 flex justify-between items-center">
-            <h3 className="font-bold text-[#f8fafc] flex items-center gap-2"><Wrench size={16} /> Báo cáo Danh mục Bảo trì</h3>
-            <span className="text-xs text-[#94a3b8]">{maintenanceHistory.length} lệnh bảo trì</span>
+                <select
+                  value={methodFilter}
+                  onChange={e => setMethodFilter(e.target.value as MethodFilter)}
+                  className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs font-medium text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                >
+                  <option value="all">Tất cả hình thức thu</option>
+                  <option value="transfer">Chuyển khoản</option>
+                  <option value="cash">Tiền mặt</option>
+                  <option value="ewallet">Ví điện tử / QR</option>
+                </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={e => setStatusFilter(e.target.value as StatusFilter)}
+                  className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/10 text-xs font-medium text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                >
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="paid">Đã thu</option>
+                  <option value="unpaid">Chưa thu / Công nợ</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Quick Month Shortcuts */}
+            {availableMonths.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5 text-xs">
+                <span className="text-[#64748b] mr-1">Kỳ gần đây:</span>
+                {availableMonths.slice(0, 6).map(ym => {
+                  const isActive = periodMode === 'month' && `${selectedYear}-${selectedMonthNum}` === ym;
+                  return (
+                    <button
+                      key={ym}
+                      type="button"
+                      onClick={() => {
+                        setPeriodMode('month');
+                        setSelectedYear(ym.slice(0, 4));
+                        setSelectedMonthNum(ym.slice(5, 7));
+                      }}
+                      className={cn(
+                        'px-2.5 py-1 rounded-md font-mono tabular-nums text-[11px] transition-colors cursor-pointer',
+                        isActive
+                          ? 'bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40 font-semibold'
+                          : 'bg-[#0f172a]/70 text-[#94a3b8] border border-white/5 hover:text-[#f8fafc]'
+                      )}
+                    >
+                      {ym.slice(5, 7)}/{ym.slice(0, 4)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          <CardContent className="p-0">
-            <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-              <table className="w-full text-left">
-                <thead className="bg-[#0f172a] text-[#94a3b8] text-xs uppercase sticky top-0">
+
+          {/* 4 KPI SUMMARY CARDS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {/* Card 1: Total Revenue */}
+            <Card className="border-white/10">
+              <CardContent className="p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#94a3b8]">Tổng doanh thu ({periodLabel})</span>
+                  <Wallet size={16} className="text-emerald-400" />
+                </div>
+                <p className="text-2xl font-bold text-emerald-400 tabular-nums">
+                  {formatVND(kpiMetrics.totalRevenue)}
+                </p>
+                <div className="text-xs text-[#94a3b8] flex flex-wrap items-center gap-2 tabular-nums">
+                  <span>Tiền thuê: {formatVND(kpiMetrics.totalPaidRent)}</span>
+                  {kpiMetrics.totalPaidExtras > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Phụ thu: {formatVND(kpiMetrics.totalPaidExtras)}</span>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Card 2: By Payment Method */}
+            <Card className="border-white/10">
+              <CardContent className="p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#94a3b8]">Doanh thu theo hình thức thu</span>
+                  <Building2 size={16} className="text-[#38bdf8]" />
+                </div>
+                <div className="space-y-1.5 text-xs tabular-nums">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#cbd5e1]">Chuyển khoản ({kpiMetrics.transferCount} HĐ)</span>
+                    <span className="font-semibold text-[#38bdf8]">{formatVND(kpiMetrics.transferTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#cbd5e1]">Tiền mặt ({kpiMetrics.cashCount} HĐ)</span>
+                    <span className="font-semibold text-amber-400">{formatVND(kpiMetrics.cashTotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#cbd5e1]">Ví điện tử / QR ({kpiMetrics.ewalletCount} HĐ)</span>
+                    <span className="font-semibold text-emerald-400">{formatVND(kpiMetrics.ewalletTotal)}</span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Card 3: Collected Count */}
+            <Card className="border-white/10">
+              <CardContent className="p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#94a3b8]">Hóa đơn / Phòng đã thu</span>
+                  <CheckCircle2 size={16} className="text-emerald-400" />
+                </div>
+                <p className="text-2xl font-bold text-[#f8fafc] tabular-nums">
+                  {kpiMetrics.paidCount}{' '}
+                  <span className="text-sm font-normal text-[#94a3b8]">hóa đơn</span>
+                </p>
+                <div className="text-xs text-[#94a3b8] tabular-nums flex items-center gap-2">
+                  <span>{kpiMetrics.paidRoomsCount} phòng đã thanh toán</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-400 font-medium">{kpiMetrics.collectionRate}% hoàn thành</span>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Card 4: Pending / Debt */}
+            <Card className="border-white/10">
+              <CardContent className="p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#94a3b8]">Chưa thu / Công nợ</span>
+                  <Clock
+                    size={16}
+                    className={kpiMetrics.unpaidCount > 0 ? 'text-amber-400' : 'text-emerald-400'}
+                  />
+                </div>
+                <p
+                  className={cn(
+                    'text-2xl font-bold tabular-nums',
+                    kpiMetrics.unpaidCount > 0 ? 'text-amber-400' : 'text-emerald-400'
+                  )}
+                >
+                  {formatVND(kpiMetrics.pendingTotal)}
+                </p>
+                <p className="text-xs text-[#94a3b8] tabular-nums">
+                  {kpiMetrics.unpaidCount > 0
+                    ? `${kpiMetrics.unpaidCount} hóa đơn (${kpiMetrics.unpaidRoomsCount} phòng) chưa thu`
+                    : 'Không có công nợ tồn đọng trong kỳ'}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* MAIN REVENUE TABLE */}
+          <div className="bg-[#1e293b]/80 border border-white/10 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-[#f8fafc]">
+                  Bảng kê Doanh thu Chi tiết — {periodLabel}
+                </h2>
+                <p className="text-xs text-[#94a3b8] mt-0.5">
+                  Hiển thị {filteredRows.length} hóa đơn khớp điều kiện lọc · Số liệu đồng bộ từ Hóa đơn hàng tháng
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-[#94a3b8]">Sắp xếp:</span>
+                {(
+                  [
+                    { id: 'room', label: 'Số phòng' },
+                    { id: 'date', label: 'Ngày thu' },
+                    { id: 'amount', label: 'Số tiền' },
+                  ] as const
+                ).map(s => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => handleToggleSort(s.id)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer',
+                      sortField === s.id
+                        ? 'bg-[#38bdf8]/20 text-[#38bdf8] font-medium'
+                        : 'bg-[#0f172a] text-[#94a3b8] hover:text-[#f8fafc]'
+                    )}
+                  >
+                    {s.label}
+                    {sortField === s.id && <ArrowUpDown size={11} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-[#0f172a]/80 text-[#94a3b8] text-xs border-b border-white/10">
                   <tr>
-                    <th className="px-6 py-3 font-medium">Báo cáo</th>
-                    <th className="px-6 py-3 font-medium">Phòng</th>
-                    <th className="px-6 py-3 font-medium">Sự cố</th>
-                    <th className="px-6 py-3 font-medium">Nội dung / Tình trạng</th>
-                    <th className="px-6 py-3 font-medium">Ngày xử lý</th>
-                    <th className="px-6 py-3 font-medium">Trạng thái</th>
+                    <th className="px-4 py-3 font-semibold text-center w-12">STT</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Kỳ HĐ</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Số phòng</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Tên người thuê</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Số tiền thuê</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Phụ thu / DV</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Tổng hóa đơn</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Hình thức thu</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Ngày thu tiền</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Trạng thái</th>
+                    {role === 'landlord' && (
+                      <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Thao tác</th>
+                    )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#334155]">
-                  {maintenanceHistory.map(h => (
-                    <tr key={h.id} className="text-sm border-b border-[#334155]/50 hover:bg-[#334155]/10">
-                      <td className="px-6 py-3 text-[#94a3b8]">{h.createdAt}</td>
-                      <td className="px-6 py-3 text-[#f8fafc] font-medium">{h.roomId === 'elevator' ? 'Thang máy' : h.roomId === 'other' ? 'Khác' : `P.${rooms.find(r => r.id === h.roomId)?.number || h.roomId}`}</td>
-                      <td className="px-6 py-3 text-[#f8fafc]">{h.title}</td>
-                      <td className="px-6 py-3 text-[#94a3b8] truncate max-w-[200px]" title={h.description}>{h.description}</td>
-                      <td className="px-6 py-3 text-[#ef4444] font-medium">{h.dueDate || '-'}</td>
-                      <td className="px-6 py-3">
-                        <Badge variant={h.status === 'resolved' ? 'success' : h.status === 'in-progress' ? 'info' : 'warning'}>
-                          {h.status === 'resolved' ? 'Đã xong' : h.status === 'in-progress' ? 'Đang sửa' : 'Mới'}
-                        </Badge>
+                <tbody className="divide-y divide-white/5 text-sm">
+                  {filteredRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={role === 'landlord' ? 11 : 10}
+                        className="px-6 py-12 text-center text-[#94a3b8]"
+                      >
+                        Không tìm thấy hóa đơn nào phù hợp với bộ lọc trong {periodLabel}.
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+                  ) : (
+                    filteredRows.map((row, index) => {
+                      const isEditingThis = quickPayId === row.id;
+                      const isPaid = row.status === 'paid';
+                      const isOverdue = row.status === 'overdue';
 
-        {/* Cleaning History */}
-        <Card>
-          <div className="px-6 py-4 border-b border-[#334155] bg-[#0f172a]/50 flex justify-between items-center">
-            <h3 className="font-bold text-[#f8fafc] flex items-center gap-2"><Sparkles size={16} /> Lịch sử Dọn dẹp</h3>
-            <span className="text-xs text-[#94a3b8]">{cleaningHistory.length} lượt dọn dẹp</span>
-          </div>
-          <CardContent className="p-0">
-            <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-              <table className="w-full text-left">
-                <thead className="bg-[#0f172a] text-[#94a3b8] text-xs uppercase sticky top-0">
-                  <tr>
-                    <th className="px-6 py-3 font-medium">Ngày</th>
-                    <th className="px-6 py-3 font-medium">Phòng</th>
-                    <th className="px-6 py-3 font-medium">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#334155]">
-                  {cleaningHistory.map(h => (
-                    <tr key={h.id} className="text-sm border-b border-[#334155]/50 hover:bg-[#334155]/10">
-                      <td className="px-6 py-3 text-[#94a3b8]">{h.createdAt}</td>
-                      <td className="px-6 py-3 text-[#f8fafc] font-medium">P.{rooms.find(r => r.id === h.roomId)?.number}</td>
-                      <td className="px-6 py-3"><Badge variant="success">Hoàn tất</Badge></td>
+                      return (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-white/[0.03] transition-colors"
+                        >
+                          <td className="px-4 py-3 text-center text-xs text-[#64748b] tabular-nums">
+                            {index + 1}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
+                            {row.month ? `${row.month.slice(5, 7)}/${row.month.slice(0, 4)}` : '-'}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#f8fafc] whitespace-nowrap">
+                            {row.roomLabel}
+                          </td>
+                          <td className="px-4 py-3 text-[#cbd5e1] whitespace-nowrap">
+                            {row.tenantName}
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold text-[#f8fafc] tabular-nums whitespace-nowrap">
+                            {formatVND(row.rent)}
+                          </td>
+                          <td className="px-4 py-3 text-right text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
+                            {row.extras > 0 ? formatVND(row.extras) : '0đ'}
+                          </td>
+                          <td
+                            className={cn(
+                              'px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap',
+                              isPaid ? 'text-emerald-400' : 'text-amber-400'
+                            )}
+                          >
+                            {formatVND(row.total)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {isEditingThis ? (
+                              <select
+                                value={quickPayMethod}
+                                onChange={e => setQuickPayMethod(e.target.value as PaymentMethod)}
+                                className="px-2 py-1 rounded bg-[#0f172a] border border-[#38bdf8] text-xs text-[#f8fafc] focus:outline-none"
+                              >
+                                <option value="transfer">Chuyển khoản</option>
+                                <option value="cash">Tiền mặt</option>
+                                <option value="ewallet">Ví điện tử / QR</option>
+                              </select>
+                            ) : isPaid ? (
+                              <span
+                                className={cn(
+                                  'text-xs font-medium',
+                                  row.paymentMethod === 'cash'
+                                    ? 'text-amber-300'
+                                    : row.paymentMethod === 'ewallet'
+                                      ? 'text-emerald-300'
+                                      : 'text-[#38bdf8]'
+                                )}
+                              >
+                                {getPaymentMethodLabel(row.paymentMethod)}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-[#64748b]">-</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs tabular-nums whitespace-nowrap">
+                            {isEditingThis ? (
+                              <input
+                                type="date"
+                                value={quickPayDate}
+                                onChange={e => setQuickPayDate(e.target.value)}
+                                className="px-2 py-1 rounded bg-[#0f172a] border border-[#38bdf8] text-xs text-[#f8fafc] focus:outline-none"
+                              />
+                            ) : isPaid && row.paymentDate ? (
+                              <span className="text-[#f8fafc]">{formatDate(row.paymentDate)}</span>
+                            ) : (
+                              <span className="text-[#64748b]">
+                                Chưa thu{row.dueDate ? ` · Hạn ${formatDate(row.dueDate)}` : ''}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {isPaid ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+                                <CheckCircle2 size={13} />
+                                Đã thu
+                              </span>
+                            ) : isOverdue ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-400">
+                                <AlertTriangle size={13} />
+                                Quá hạn
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-400">
+                                <Clock size={13} />
+                                Chờ thu
+                              </span>
+                            )}
+                          </td>
+                          {role === 'landlord' && (
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              {isEditingThis ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingInv}
+                                    onClick={() => handleConfirmQuickPay(row)}
+                                    className="p-1.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+                                    title="Lưu"
+                                  >
+                                    <Check size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuickPayId(null)}
+                                    className="p-1.5 rounded bg-white/10 text-[#94a3b8] hover:text-white cursor-pointer"
+                                    title="Hủy"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                </div>
+                              ) : isPaid ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenQuickPay(row)}
+                                  className="inline-flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#38bdf8] cursor-pointer"
+                                  title="Chỉnh sửa hình thức / ngày thu"
+                                >
+                                  <Edit2 size={13} />
+                                  Sửa thu
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenQuickPay(row)}
+                                  className="px-2.5 py-1 rounded-md bg-[#38bdf8]/15 border border-[#38bdf8]/30 text-xs font-medium text-[#38bdf8] hover:bg-[#38bdf8]/25 cursor-pointer"
+                                >
+                                  Thu tiền
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {filteredRows.length > 0 && (
+                  <tfoot className="bg-[#0f172a]/90 border-t-2 border-white/15 text-sm font-bold">
+                    <tr>
+                      <td colSpan={4} className="px-4 py-3.5 text-[#f8fafc]">
+                        TỔNG CỘNG ({filteredRows.length} hóa đơn)
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-[#f8fafc] tabular-nums whitespace-nowrap">
+                        {formatVND(tableTotals.sumRent)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-[#cbd5e1] tabular-nums whitespace-nowrap">
+                        {formatVND(tableTotals.sumExtras)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right text-emerald-400 tabular-nums whitespace-nowrap">
+                        {formatVND(tableTotals.sumTotal)}
+                      </td>
+                      <td
+                        colSpan={role === 'landlord' ? 4 : 3}
+                        className="px-4 py-3.5 text-xs font-medium text-[#94a3b8] tabular-nums"
+                      >
+                        Đã thu:{' '}
+                        <strong className="text-emerald-400">{formatVND(tableTotals.sumPaid)}</strong>
+                        {tableTotals.sumUnpaid > 0 && (
+                          <>
+                            {' '}
+                            · Còn công nợ:{' '}
+                            <strong className="text-amber-400">{formatVND(tableTotals.sumUnpaid)}</strong>
+                          </>
+                        )}
+                      </td>
                     </tr>
-                  ))}
-                </tbody>
+                  </tfoot>
+                )}
               </table>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
-}
+          </div>
 
-// Re-using local button for within-view actions
-function Button({ children, variant = 'primary', size = 'md', className = '', ...props }: any) {
-  const variants = {
-    primary: "bg-[#38bdf8] text-[#0f172a] hover:opacity-90",
-    outline: "border border-[#334155] text-[#94a3b8] hover:bg-[#334155]",
-  };
-  const sizes = {
-    sm: "px-2 py-1 text-[10px]",
-    md: "px-4 py-2",
-  };
-  return (
-    <button className={`inline-flex items-center justify-center font-bold rounded transition-colors ${variants[variant as keyof typeof variants]} ${sizes[size as keyof typeof sizes]} ${className}`} {...props}>
-      {children}
-    </button>
+          {/* ANALYTICS CHARTS (100% Real Data) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <Card className="lg:col-span-8 border-white/10">
+              <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-[#f8fafc]">
+                    Biểu đồ Doanh thu Hóa đơn Năm {periodMode === 'quarter' ? selectedQuarter.split('-')[0] : selectedYear}
+                  </h3>
+                  <p className="text-xs text-[#94a3b8] mt-0.5">
+                    Tổng hợp số liệu thực tế từ hóa đơn đã thu, công nợ chờ thu và chi phí vận hành
+                  </p>
+                </div>
+              </div>
+              <CardContent className="p-5 h-[290px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={monthlyChartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} opacity={0.35} />
+                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: '#94a3b8', fontSize: 11 }}
+                      tickFormatter={formatShortAxis}
+                    />
+                    <Tooltip
+                      formatter={(val: number) => formatVND(val)}
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        borderRadius: '8px',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '12px', color: '#94a3b8' }} />
+                    <Bar dataKey="daThu" name="Đã thu" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                    <Bar dataKey="chuaThu" name="Chưa thu / Công nợ" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                    <Bar dataKey="chiPhi" name="Chi phí" fill="#ef4444" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-4 border-white/10">
+              <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50">
+                <h3 className="text-sm font-bold text-[#f8fafc]">Tỷ trọng theo Hình thức thu</h3>
+                <p className="text-xs text-[#94a3b8] mt-0.5">Kỳ đang chọn: {periodLabel}</p>
+              </div>
+              <CardContent className="p-5 h-[290px] flex flex-col justify-center">
+                {methodChartData.length === 0 ? (
+                  <p className="text-center text-xs text-[#94a3b8]">
+                    Chưa có khoản thu nào được ghi nhận trong {periodLabel}.
+                  </p>
+                ) : (
+                  <>
+                    <div className="h-[180px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={methodChartData}
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={48}
+                            outerRadius={76}
+                            paddingAngle={3}
+                            dataKey="value"
+                          >
+                            {methodChartData.map((entry, idx) => (
+                              <Cell key={idx} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip
+                            formatter={(val: number) => formatVND(val)}
+                            contentStyle={{
+                              backgroundColor: '#0f172a',
+                              border: '1px solid rgba(255,255,255,0.12)',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="space-y-1.5 pt-2 border-t border-white/5 text-xs tabular-nums">
+                      {methodChartData.map(m => {
+                        const pct =
+                          kpiMetrics.totalRevenue > 0
+                            ? Math.round((m.value / kpiMetrics.totalRevenue) * 100)
+                            : 0;
+                        return (
+                          <div key={m.name} className="flex items-center justify-between">
+                            <span className="inline-flex items-center gap-2 text-[#cbd5e1]">
+                              <span
+                                className="w-2.5 h-2.5 rounded-sm shrink-0"
+                                style={{ backgroundColor: m.color }}
+                              />
+                              {m.name}
+                            </span>
+                            <span className="font-semibold text-[#f8fafc]">
+                              {formatVND(m.value)} ({pct}%)
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: OPERATIONS SUMMARY (Maintenance Logs, Issues, Cleaning) */}
+      {activeTab === 'operations' && (
+        <div className="space-y-6">
+          {/* Device Maintenance History Table */}
+          <Card className="border-white/10">
+            <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex justify-between items-center">
+              <h3 className="font-bold text-[#f8fafc] flex items-center gap-2 text-sm">
+                <Wrench size={16} className="text-[#38bdf8]" />
+                Nhật ký Bảo trì Thiết bị theo Phòng
+              </h3>
+              <span className="text-xs text-[#94a3b8] tabular-nums">{maintenanceLogs.length} bản ghi</span>
+            </div>
+            <CardContent className="p-0">
+              <div className="max-h-[320px] overflow-y-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
+                    <tr>
+                      <th className="px-5 py-3 font-medium">Ngày</th>
+                      <th className="px-5 py-3 font-medium">Phòng</th>
+                      <th className="px-5 py-3 font-medium">Thiết bị</th>
+                      <th className="px-5 py-3 font-medium">Nội dung xử lý</th>
+                      <th className="px-5 py-3 font-medium text-right">Chi phí</th>
+                      <th className="px-5 py-3 font-medium">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {maintenanceLogs.map(m => (
+                      <tr key={m.id} className="hover:bg-white/[0.03]">
+                        <td className="px-5 py-3 font-mono text-xs text-[#94a3b8] tabular-nums">
+                          {formatDate(m.performedDate)}
+                        </td>
+                        <td className="px-5 py-3 font-medium text-[#f8fafc]">Phòng {m.roomNumber}</td>
+                        <td className="px-5 py-3 text-[#38bdf8]">{getDeviceLabel(m.deviceCategory)}</td>
+                        <td className="px-5 py-3 text-[#cbd5e1] max-w-md truncate" title={m.description}>
+                          {m.description}
+                        </td>
+                        <td className="px-5 py-3 text-right font-medium text-[#f8fafc] tabular-nums">
+                          {m.cost ? formatVND(m.cost) : '0đ'}
+                        </td>
+                        <td className="px-5 py-3 text-xs">
+                          <span
+                            className={cn(
+                              'font-medium',
+                              m.status === 'completed'
+                                ? 'text-emerald-400'
+                                : m.status === 'monitoring'
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
+                            )}
+                          >
+                            {getMaintenanceStatusLabel(m.status)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card className="border-white/10">
+              <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex justify-between items-center">
+                <h3 className="font-bold text-[#f8fafc] flex items-center gap-2 text-sm">
+                  <Wrench size={16} /> Yêu cầu Sự cố ({repairIssues.length})
+                </h3>
+              </div>
+              <CardContent className="p-0">
+                <div className="max-h-[280px] overflow-y-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
+                      <tr>
+                        <th className="px-5 py-3 font-medium">Ngày</th>
+                        <th className="px-5 py-3 font-medium">Phòng</th>
+                        <th className="px-5 py-3 font-medium">Sự cố</th>
+                        <th className="px-5 py-3 font-medium">Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {repairIssues.map(h => (
+                        <tr key={h.id} className="hover:bg-white/[0.03]">
+                          <td className="px-5 py-3 text-xs text-[#94a3b8] tabular-nums">{formatDate(h.createdAt)}</td>
+                          <td className="px-5 py-3 text-[#f8fafc] font-medium">
+                            {h.roomId === 'other'
+                              ? 'Khác'
+                              : `Phòng ${rooms.find(r => r.id === h.roomId)?.number || h.roomId}`}
+                          </td>
+                          <td className="px-5 py-3 text-[#cbd5e1]">{h.title}</td>
+                          <td className="px-5 py-3 text-xs">
+                            <span
+                              className={
+                                h.status === 'resolved'
+                                  ? 'text-emerald-400'
+                                  : h.status === 'in-progress'
+                                    ? 'text-[#38bdf8]'
+                                    : 'text-amber-400'
+                              }
+                            >
+                              {h.status === 'resolved' ? 'Đã xong' : h.status === 'in-progress' ? 'Đang sửa' : 'Mới'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-white/10">
+              <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex justify-between items-center">
+                <h3 className="font-bold text-[#f8fafc] flex items-center gap-2 text-sm">
+                  <Sparkles size={16} /> Lịch sử Dọn dẹp ({cleaningHistory.length})
+                </h3>
+              </div>
+              <CardContent className="p-0">
+                <div className="max-h-[280px] overflow-y-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
+                      <tr>
+                        <th className="px-5 py-3 font-medium">Ngày</th>
+                        <th className="px-5 py-3 font-medium">Phòng</th>
+                        <th className="px-5 py-3 font-medium">Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {cleaningHistory.map(h => (
+                        <tr key={h.id} className="hover:bg-white/[0.03]">
+                          <td className="px-5 py-3 text-xs text-[#94a3b8] tabular-nums">{formatDate(h.createdAt)}</td>
+                          <td className="px-5 py-3 text-[#f8fafc] font-medium">
+                            Phòng {rooms.find(r => r.id === h.roomId)?.number || h.roomId}
+                          </td>
+                          <td className="px-5 py-3 text-xs text-emerald-400">Hoàn tất</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

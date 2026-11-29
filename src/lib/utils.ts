@@ -264,6 +264,15 @@ export interface Task {
   createdAt: string;
 }
 
+export type PaymentMethod = 'cash' | 'transfer' | 'ewallet';
+
+export function getPaymentMethodLabel(method?: string | null): string {
+  if (method === 'cash') return 'Tiền mặt';
+  if (method === 'transfer') return 'Chuyển khoản';
+  if (method === 'ewallet') return 'Ví điện tử / QR';
+  return '-';
+}
+
 export interface Invoice {
   id: string;
   roomId: string;
@@ -274,10 +283,11 @@ export interface Invoice {
   other: number;
   total: number;
   status: InvoiceStatus;
-  paymentMethod?: 'cash' | 'transfer';
+  paymentMethod?: PaymentMethod;
   paymentDate?: string;
   dueDate: string;
   issueDate?: string; // Add issueDate to determine exact time
+  otherDesc?: string;
 }
 
 export interface ElectricityRecord {
@@ -414,7 +424,16 @@ export const INITIAL_USERS: User[] = [
 ];
 
 export const INITIAL_UTILITIES: any[] = [];
-export const INITIAL_TENANTS: Tenant[] = [];
+export const INITIAL_TENANTS: Tenant[] = [
+  { id: 't1', name: 'Nguyễn Văn An', phone: '0901112233', email: 'an.nguyen@example.com', roomId: 'r1', contractStart: '2026-01-01', contractEnd: '2026-12-31' },
+  { id: 't2', name: 'Trần Thị Bích', phone: '0902223344', email: 'bich.tran@example.com', roomId: 'r2', contractStart: '2026-02-01', contractEnd: '2027-01-31' },
+  { id: 't3', name: 'Lê Minh Khôi', phone: '0903334455', email: 'khoi.le@example.com', roomId: 'r3', contractStart: '2026-03-01', contractEnd: '2027-02-28' },
+  { id: 't4', name: 'Phạm Hoàng Nam', phone: '0904445566', email: 'nam.pham@example.com', roomId: 'r4', contractStart: '2026-01-15', contractEnd: '2027-01-14' },
+  { id: 't5', name: 'Đặng Thu Hà', phone: '0905556677', email: 'ha.dang@example.com', roomId: 'r5', contractStart: '2026-04-01', contractEnd: '2027-03-31' },
+  { id: 't6', name: 'Lípták Martin', phone: '0906667788', email: 'martin@example.com', roomId: 'r6', contractStart: '2026-05-01', contractEnd: '2027-04-30' },
+  { id: 't7', name: 'Kim Suhyeon', phone: '0907778899', email: 'suhyeon@example.com', roomId: 'r7', contractStart: '2026-05-15', contractEnd: '2027-05-14' },
+  { id: 't8', name: 'Võ Quốc Bảo', phone: '0908889900', email: 'bao.vo@example.com', roomId: 'r8', contractStart: '2026-06-01', contractEnd: '2027-05-31' },
+];
 export const INITIAL_CONTRACTS: Contract[] = [];
 export const INITIAL_EXPENSES: Expense[] = [];
 export const INITIAL_ISSUES: Issue[] = [];
@@ -465,6 +484,20 @@ export const INITIAL_INVOICES: Invoice[] = [
     dueDate: '2026-03-31',
     issueDate: '2026-03-01',
   },
+  // Sample monthly invoices across 8 rooms for 2026-10 and 2026-11
+  { id: 'inv-init-202610-r1', roomId: 'r1', tenantId: 't1', month: '2026-10', rent: 5000000, water: 100000, other: 100000, total: 5200000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-05', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202610-r2', roomId: 'r2', tenantId: 't2', month: '2026-10', rent: 5500000, water: 100000, other: 0, total: 5600000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-10-06', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202610-r3', roomId: 'r3', tenantId: 't3', month: '2026-10', rent: 5500000, water: 150000, other: 150000, total: 5800000, status: 'paid', paymentMethod: 'ewallet', paymentDate: '2026-10-04', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202610-r4', roomId: 'r4', tenantId: 't4', month: '2026-10', rent: 6000000, water: 100000, other: 0, total: 6100000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-05', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202610-r5', roomId: 'r5', tenantId: 't5', month: '2026-10', rent: 6000000, water: 120000, other: 0, total: 6120000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-10-07', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202610-r6', roomId: 'r6', tenantId: 't6', month: '2026-10', rent: 6500000, water: 150000, other: 200000, total: 6850000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-03', dueDate: '2026-10-08', issueDate: '2026-10-01' },
+  { id: 'inv-init-202611-r1', roomId: 'r1', tenantId: 't1', month: '2026-11', rent: 5000000, water: 100000, other: 100000, total: 5200000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-05', dueDate: '2026-11-08', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r2', roomId: 'r2', tenantId: 't2', month: '2026-11', rent: 5500000, water: 100000, other: 0, total: 5600000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-11-06', dueDate: '2026-11-08', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r3', roomId: 'r3', tenantId: 't3', month: '2026-11', rent: 5500000, water: 150000, other: 0, total: 5650000, status: 'paid', paymentMethod: 'ewallet', paymentDate: '2026-11-05', dueDate: '2026-11-08', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r4', roomId: 'r4', tenantId: 't4', month: '2026-11', rent: 6000000, water: 100000, other: 0, total: 6100000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-07', dueDate: '2026-11-08', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r6', roomId: 'r6', tenantId: 't6', month: '2026-11', rent: 6500000, water: 150000, other: 200000, total: 6850000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-05', dueDate: '2026-11-08', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r7', roomId: 'r7', tenantId: 't7', month: '2026-11', rent: 6500000, water: 100000, other: 0, total: 6600000, status: 'pending', dueDate: '2026-11-10', issueDate: '2026-11-01' },
+  { id: 'inv-init-202611-r8', roomId: 'r8', tenantId: 't8', month: '2026-11', rent: 7000000, water: 150000, other: 0, total: 7150000, status: 'overdue', dueDate: '2026-11-05', issueDate: '2026-11-01' },
 ];
 export const INITIAL_ELECTRICITY: ElectricityRecord[] = [];
 

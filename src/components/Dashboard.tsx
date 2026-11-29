@@ -771,6 +771,7 @@ export function Dashboard() {
         let methodStr = '';
         if (inv.paymentMethod === 'cash') methodStr = 'Tiền mặt';
         if (inv.paymentMethod === 'transfer') methodStr = 'Chuyển khoản';
+        if (inv.paymentMethod === 'ewallet') methodStr = 'Ví điện tử / QR';
 
         const actualPaid = inv.status === 'paid' ? inv.total : 0;
         
