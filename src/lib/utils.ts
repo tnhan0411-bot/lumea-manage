@@ -499,7 +499,26 @@ export const INITIAL_INVOICES: Invoice[] = [
   { id: 'inv-init-202611-r7', roomId: 'r7', tenantId: 't7', month: '2026-11', rent: 6500000, water: 100000, other: 0, total: 6600000, status: 'pending', dueDate: '2026-11-10', issueDate: '2026-11-01' },
   { id: 'inv-init-202611-r8', roomId: 'r8', tenantId: 't8', month: '2026-11', rent: 7000000, water: 150000, other: 0, total: 7150000, status: 'overdue', dueDate: '2026-11-05', issueDate: '2026-11-01' },
 ];
-export const INITIAL_ELECTRICITY: ElectricityRecord[] = [];
+export const INITIAL_ELECTRICITY: ElectricityRecord[] = [
+  // Tháng 2026-10 (kỳ trước để so sánh tăng/giảm)
+  { id: 'elec-init-202610-r1', roomId: 'r1', month: '2026-10', initialMeter: 1200, finalMeter: 1265, usage: 65, cost: 260000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-28' },
+  { id: 'elec-init-202610-r2', roomId: 'r2', month: '2026-10', initialMeter: 2100, finalMeter: 2225, usage: 125, cost: 500000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-10-29' },
+  { id: 'elec-init-202610-r3', roomId: 'r3', month: '2026-10', initialMeter: 1850, finalMeter: 1988, usage: 138, cost: 552000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-27' },
+  { id: 'elec-init-202610-r4', roomId: 'r4', month: '2026-10', initialMeter: 3100, finalMeter: 3295, usage: 195, cost: 780000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-10-30' },
+  { id: 'elec-init-202610-r5', roomId: 'r5', month: '2026-10', initialMeter: 2450, finalMeter: 2562, usage: 112, cost: 448000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-28' },
+  { id: 'elec-init-202610-r6', roomId: 'r6', month: '2026-10', initialMeter: 4120, finalMeter: 4305, usage: 185, cost: 740000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-29' },
+  { id: 'elec-init-202610-r7', roomId: 'r7', month: '2026-10', initialMeter: 1520, finalMeter: 1578, usage: 58, cost: 232000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-10-30' },
+  { id: 'elec-init-202610-r8', roomId: 'r8', month: '2026-10', initialMeter: 2910, finalMeter: 3128, usage: 218, cost: 872000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-10-31' },
+  // Tháng 2026-11 (kỳ hiện tại có sự chênh lệch rõ rệt: rất cao ~255 kWh, trung bình ~120-135 kWh, thấp ~55-68 kWh)
+  { id: 'elec-init-202611-r1', roomId: 'r1', month: '2026-11', initialMeter: 1265, finalMeter: 1323, usage: 58, cost: 232000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-26' },
+  { id: 'elec-init-202611-r2', roomId: 'r2', month: '2026-11', initialMeter: 2225, finalMeter: 2357, usage: 132, cost: 528000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-11-27' },
+  { id: 'elec-init-202611-r3', roomId: 'r3', month: '2026-11', initialMeter: 1988, finalMeter: 2116, usage: 128, cost: 512000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-25' },
+  { id: 'elec-init-202611-r4', roomId: 'r4', month: '2026-11', initialMeter: 3295, finalMeter: 3530, usage: 235, cost: 940000, status: 'paid', paymentMethod: 'cash', paymentDate: '2026-11-28' },
+  { id: 'elec-init-202611-r5', roomId: 'r5', month: '2026-11', initialMeter: 2562, finalMeter: 2678, usage: 116, cost: 464000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-26' },
+  { id: 'elec-init-202611-r6', roomId: 'r6', month: '2026-11', initialMeter: 4305, finalMeter: 4563, usage: 258, cost: 1032000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-25' },
+  { id: 'elec-init-202611-r7', roomId: 'r7', month: '2026-11', initialMeter: 1578, finalMeter: 1644, usage: 66, cost: 264000, status: 'paid', paymentMethod: 'transfer', paymentDate: '2026-11-28' },
+  { id: 'elec-init-202611-r8', roomId: 'r8', month: '2026-11', initialMeter: 3128, finalMeter: 3352, usage: 224, cost: 896000, status: 'pending' },
+];
 
 export const INITIAL_MAINTENANCE_LOGS: MaintenanceLog[] = [
   {
