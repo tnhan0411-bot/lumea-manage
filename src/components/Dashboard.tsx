@@ -6,8 +6,8 @@ import { Users, Home, AlertCircle, DollarSign, Wrench, Calendar, CheckCircle, Sp
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 import { cn, formatVND, formatDate } from '../lib/utils';
 
-export function Dashboard() {
-  const { user, role, rooms, tenants, issues, invoices, currentTenantId, expenses, checkMonthlyBilling, updateIssue, updateRoom, tasks, appName, customMonths, updateCustomMonth, updateTenant } = useAppContext();
+export function Dashboard({ onNavigate }: { onNavigate?: (screen: string) => void } = {}) {
+  const { user, role, rooms, tenants, issues, invoices, currentTenantId, expenses, checkMonthlyBilling, updateIssue, updateRoom, tasks, dailyChecklist, appName, customMonths, updateCustomMonth, updateTenant } = useAppContext();
   const [period, setPeriod] = React.useState('2026-06');
   const [dateRange, setDateRange] = React.useState({ start: '', end: '' });
   
@@ -131,14 +131,68 @@ export function Dashboard() {
       link.click();
     };
 
+    const todayDay = new Date().getDay();
+    const todayCleaningRooms = rooms
+      .filter(r => r.recurringCleaning?.daysOfWeek?.includes(todayDay))
+      .sort((a, b) => a.number.localeCompare(b.number, 'vi', { numeric: true }));
+    const checklistItems = (dailyChecklist?.items || []).filter(i => i.groupId !== 'cleaning_devices');
+    const roomChecks = dailyChecklist?.roomCleaningChecks || {};
+    const roomStepsTotal = todayCleaningRooms.length * 3;
+    const roomStepsDone = todayCleaningRooms.reduce((acc, r) => {
+      const c = roomChecks[r.id];
+      return acc + (c?.acFilter ? 1 : 0) + (c?.bathroomDrain ? 1 : 0) + (c?.ceilingFan ? 1 : 0);
+    }, 0);
+    const totalDailySteps = roomStepsTotal + checklistItems.length;
+    const doneDailySteps = roomStepsDone + checklistItems.filter(i => i.isCompleted).length;
+    const dailyPct = totalDailySteps > 0 ? Math.round((doneDailySteps / totalDailySteps) * 100) : 0;
+
     return (
       <div className="space-y-6">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-[#f8fafc]">Chào kỹ thuật viên, {user?.name}</h1>
-            <p className="text-sm text-[#94a3b8]">Dưới đây là lịch trình xử lý sự cố và dọn dẹp</p>
+            <p className="text-sm text-[#94a3b8]">Dưới đây là checklist hằng ngày, lịch dọn phòng và sự cố cần xử lý</p>
           </div>
-          <Badge variant="info">Ca làm việc sáng</Badge>
+          {onNavigate && (
+            <Button onClick={() => onNavigate('tasks')} className="min-h-[44px] whitespace-nowrap shrink-0">
+              <CheckCircle2 size={16} className="mr-1.5" />
+              Mở Checklist công việc ({dailyPct}%)
+            </Button>
+          )}
+        </div>
+
+        {/* Daily Checklist Quick Summary */}
+        <div className="bg-[#1e293b]/80 border border-white/10 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-semibold text-[#f8fafc]">Checklist công việc hôm nay</h2>
+              <span className="text-xs font-mono tabular-nums text-[#38bdf8] font-semibold">
+                {doneDailySteps}/{totalDailySteps} hoàn thành ({dailyPct}%)
+              </span>
+            </div>
+            <p className="text-xs text-[#94a3b8]">
+              {todayCleaningRooms.length > 0
+                ? `Lịch vệ sinh hôm nay: ${todayCleaningRooms.map(r => `Phòng ${r.number} (${r.recurringCleaning?.time || '09:00'})`).join(', ')}`
+                : 'Hôm nay không có phòng theo lịch vệ sinh hàng tuần.'}
+            </p>
+          </div>
+          <div className="w-full md:w-56 space-y-1.5 shrink-0">
+            <div className="h-2.5 bg-[#0f172a] rounded-full overflow-hidden border border-white/10">
+              <div
+                className={cn('h-full rounded-full transition-all', dailyPct === 100 ? 'bg-emerald-500' : 'bg-[#38bdf8]')}
+                style={{ width: `${dailyPct}%` }}
+              />
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks')}
+                className="text-xs text-[#38bdf8] hover:underline font-medium"
+              >
+                Vào tick xác nhận từng hạng mục →
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Overview Metrics */}

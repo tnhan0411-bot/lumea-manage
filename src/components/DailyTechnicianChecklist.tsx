@@ -17,6 +17,7 @@ import {
   Moon,
   Repeat,
   ClipboardPlus,
+  CalendarDays,
 } from 'lucide-react';
 import { useAppContext } from '../lib/context';
 import { Button } from './ui';
@@ -26,9 +27,30 @@ import {
   DailyChecklistGroupId,
   DailyChecklistItem,
   formatDate,
+  Room,
+  RoomCleaningTaskCheck,
 } from '../lib/utils';
 
 type StatusFilter = 'all' | 'pending' | 'completed';
+
+const WEEKDAYS_META: { day: number; short: string; label: string }[] = [
+  { day: 1, short: 'T2', label: 'Thứ Hai' },
+  { day: 2, short: 'T3', label: 'Thứ Ba' },
+  { day: 3, short: 'T4', label: 'Thứ Tư' },
+  { day: 4, short: 'T5', label: 'Thứ Năm' },
+  { day: 5, short: 'T6', label: 'Thứ Sáu' },
+  { day: 6, short: 'T7', label: 'Thứ Bảy' },
+  { day: 0, short: 'CN', label: 'Chủ Nhật' },
+];
+
+const ROOM_CLEANING_STEPS: {
+  key: 'acFilter' | 'bathroomDrain' | 'ceilingFan';
+  label: string;
+}[] = [
+  { key: 'acFilter', label: 'Vệ sinh lưới lọc điều hòa (máy lạnh)' },
+  { key: 'bathroomDrain', label: 'Vệ sinh cống thoát nước nhà vệ sinh' },
+  { key: 'ceilingFan', label: 'Vệ sinh quạt trần' },
+];
 
 const COMMON_AREAS = [
   'Sảnh tầng 1',
@@ -92,19 +114,32 @@ export function DailyTechnicianChecklist() {
   const {
     role,
     rooms,
+    cleaningSchedules,
     dailyChecklist,
     toggleDailyChecklistItem,
     updateDailyChecklistItem,
     addDailyChecklistItem,
     deleteDailyChecklistItem,
+    toggleRoomCleaningStep,
+    completeAllRoomCleaningSteps,
+    updateRoomCleaningNote,
+    toggleExtraCleaningRoom,
     resetDailyChecklist,
   } = useAppContext();
 
   const canTick = role === 'technician' || role === 'landlord';
   const isLandlord = role === 'landlord';
 
+  const activeDate = dailyChecklist?.activeDate || new Date().toISOString().split('T')[0];
+  const todayDayOfWeek = useMemo(() => {
+    const d = new Date(`${activeDate}T00:00:00`);
+    return isNaN(d.getTime()) ? new Date().getDay() : d.getDay();
+  }, [activeDate]);
+
+  const [selectedWeekday, setSelectedWeekday] = useState<number>(todayDayOfWeek);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [showAddRoomPicker, setShowAddRoomPicker] = useState(false);
 
   // Quick Add / Edit Ad-Hoc Task Form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -115,13 +150,14 @@ export function DailyTechnicianChecklist() {
   const [extraNote, setExtraNote] = useState('');
   const [extraFormError, setExtraFormError] = useState<string | null>(null);
 
-  // Room Picker popover/panel for "Dọn phòng & Thiết bị"
-  const [roomPickerItemId, setRoomPickerItemId] = useState<string | null>(null);
-
-  // Inline Note / Fault editor (for kitchen checks or any item)
+  // Inline Note / Fault editor
   const [noteEditorItemId, setNoteEditorItemId] = useState<string | null>(null);
   const [tempNote, setTempNote] = useState('');
   const [tempHasIssue, setTempHasIssue] = useState(false);
+
+  // Room Note editor
+  const [roomNoteId, setRoomNoteId] = useState<string | null>(null);
+  const [tempRoomNote, setTempRoomNote] = useState('');
 
   // Reset confirmation modal
   const [showResetModal, setShowResetModal] = useState(false);
@@ -134,22 +170,124 @@ export function DailyTechnicianChecklist() {
     setTimeout(() => setFeedbackMsg(null), 3200);
   };
 
-  const items = dailyChecklist?.items || [];
-  const activeDate = dailyChecklist?.activeDate || new Date().toISOString().split('T')[0];
-
-  const stats = useMemo(() => {
-    const total = items.length;
-    const completed = items.filter(i => i.isCompleted).length;
-    const pending = total - completed;
-    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-    const issueCount = items.filter(i => i.hasIssue).length;
-    const extraCount = items.filter(i => i.groupId === 'extra_today').length;
-    return { total, completed, pending, percent, issueCount, extraCount };
-  }, [items]);
-
   const sortedRooms = useMemo(() => {
     return [...rooms].sort((a, b) => a.number.localeCompare(b.number, 'vi', { numeric: true }));
   }, [rooms]);
+
+  // Compute rooms scheduled for a given weekday from Danh mục Vệ sinh hàng tuần (rooms[].recurringCleaning + cleaningSchedules)
+  const getScheduledRoomsForDay = useMemo(() => {
+    return (dayOfWeek: number, includeAdhocOverrides: boolean) => {
+      const map = new Map<
+        string,
+        { room: Room; time: string; source: 'weekly' | 'override' | 'extra' }
+      >();
+
+      sortedRooms.forEach(room => {
+        if (room.recurringCleaning?.daysOfWeek?.includes(dayOfWeek)) {
+          map.set(room.id, {
+            room,
+            time: room.recurringCleaning.time || '09:00',
+            source: 'weekly',
+          });
+        }
+      });
+
+      if (includeAdhocOverrides) {
+        cleaningSchedules.forEach(cs => {
+          if (cs.status !== 'completed' && cs.scheduledDate === activeDate) {
+            const room = rooms.find(r => r.id === cs.roomId);
+            if (room && !map.has(room.id)) {
+              map.set(room.id, {
+                room,
+                time: cs.scheduledTime || '09:00',
+                source: 'override',
+              });
+            }
+          }
+        });
+
+        (dailyChecklist?.extraCleaningRoomIds || []).forEach(rId => {
+          const room = rooms.find(r => r.id === rId);
+          if (room && !map.has(room.id)) {
+            map.set(room.id, {
+              room,
+              time: 'Phát sinh',
+              source: 'extra',
+            });
+          }
+        });
+      }
+
+      return Array.from(map.values()).sort((a, b) => {
+        const tCmp = a.time.localeCompare(b.time);
+        if (tCmp !== 0) return tCmp;
+        return a.room.number.localeCompare(b.room.number, 'vi', { numeric: true });
+      });
+    };
+  }, [sortedRooms, cleaningSchedules, activeDate, rooms, dailyChecklist?.extraCleaningRoomIds]);
+
+  const todayScheduledRooms = useMemo(
+    () => getScheduledRoomsForDay(todayDayOfWeek, true),
+    [getScheduledRoomsForDay, todayDayOfWeek]
+  );
+
+  const viewedScheduledRooms = useMemo(
+    () => getScheduledRoomsForDay(selectedWeekday, selectedWeekday === todayDayOfWeek),
+    [getScheduledRoomsForDay, selectedWeekday, todayDayOfWeek]
+  );
+
+  const isViewingTodaySchedule = selectedWeekday === todayDayOfWeek;
+  const roomCleaningChecks = dailyChecklist?.roomCleaningChecks || {};
+
+  // Non-room checklist items (Kitchen, Daily/Evening, Periodic, Extra Today)
+  const generalItems = useMemo(() => {
+    return (dailyChecklist?.items || []).filter(i => i.groupId !== 'cleaning_devices');
+  }, [dailyChecklist?.items]);
+
+  // Overall Daily Stats combining today's weekly-schedule room tasks (3 steps/room) + general tasks
+  const stats = useMemo(() => {
+    let roomStepsTotal = 0;
+    let roomStepsDone = 0;
+    let roomsCompletedCount = 0;
+
+    todayScheduledRooms.forEach(({ room }) => {
+      const check: RoomCleaningTaskCheck = roomCleaningChecks[room.id] || {
+        acFilter: false,
+        bathroomDrain: false,
+        ceilingFan: false,
+      };
+      roomStepsTotal += 3;
+      const doneForRoom =
+        (check.acFilter ? 1 : 0) +
+        (check.bathroomDrain ? 1 : 0) +
+        (check.ceilingFan ? 1 : 0);
+      roomStepsDone += doneForRoom;
+      if (doneForRoom === 3) roomsCompletedCount += 1;
+    });
+
+    const generalTotal = generalItems.length;
+    const generalDone = generalItems.filter(i => i.isCompleted).length;
+
+    const total = roomStepsTotal + generalTotal;
+    const completed = roomStepsDone + generalDone;
+    const pending = Math.max(0, total - completed);
+    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const issueCount = generalItems.filter(i => i.hasIssue).length;
+    const extraCount = generalItems.filter(i => i.groupId === 'extra_today').length;
+
+    return {
+      total,
+      completed,
+      pending,
+      percent,
+      issueCount,
+      extraCount,
+      roomsTotal: todayScheduledRooms.length,
+      roomsCompletedCount,
+      roomStepsDone,
+      roomStepsTotal,
+    };
+  }, [todayScheduledRooms, roomCleaningChecks, generalItems]);
 
   const currentHour = new Date().getHours();
 
@@ -207,15 +345,6 @@ export function DailyTechnicianChecklist() {
     setEditingExtraId(null);
   };
 
-  const handleToggleRoomOnItem = async (item: DailyChecklistItem, roomNumber: string) => {
-    const current = item.appliedRooms || [];
-    const exists = current.includes(roomNumber);
-    const next = exists
-      ? current.filter(r => r !== roomNumber)
-      : [...current, roomNumber].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
-    await updateDailyChecklistItem(item.id, { appliedRooms: next });
-  };
-
   const handleOpenNoteEditor = (item: DailyChecklistItem) => {
     if (noteEditorItemId === item.id) {
       setNoteEditorItemId(null);
@@ -247,18 +376,18 @@ export function DailyTechnicianChecklist() {
         clearAllExtra: clearAllExtraOnReset,
       });
       setShowResetModal(false);
-      showFeedback('Đã reset checklist cho ngày mới (giữ nguyên các đầu việc lặp lại & định kỳ).');
+      showFeedback('Đã reset checklist cho ngày mới (giữ nguyên lịch dọn phòng & chu kỳ định kỳ).');
     } finally {
       setIsResetting(false);
     }
   };
 
-  const renderGroupCard = (groupId: DailyChecklistGroupId, fullWidth = false) => {
+  const renderGroupCard = (groupId: Exclude<DailyChecklistGroupId, 'cleaning_devices'>, fullWidth = false) => {
     const groupMeta = DAILY_CHECKLIST_GROUPS.find(g => g.id === groupId);
     if (!groupMeta) return null;
 
     const GroupIcon = getGroupIcon(groupId);
-    const groupAllItems = items.filter(i => i.groupId === groupId);
+    const groupAllItems = generalItems.filter(i => i.groupId === groupId);
     const groupCompletedCount = groupAllItems.filter(i => i.isCompleted).length;
 
     const visibleGroupItems = groupAllItems.filter(item => {
@@ -275,7 +404,6 @@ export function DailyTechnicianChecklist() {
           fullWidth && 'lg:col-span-2'
         )}
       >
-        {/* Group Header */}
         <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-start gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/10 text-[#38bdf8] flex items-center justify-center shrink-0 mt-0.5">
@@ -305,12 +433,10 @@ export function DailyTechnicianChecklist() {
           )}
         </div>
 
-        {/* Checklist Items */}
         <div className="divide-y divide-white/10">
           {visibleGroupItems.map(item => {
             const isNightAlert =
               item.id === 'dc-night-patrol' && !item.isCompleted && currentHour >= 22;
-            const isRoomPickerOpen = roomPickerItemId === item.id;
             const isNoteEditorOpen = noteEditorItemId === item.id;
 
             return (
@@ -322,7 +448,6 @@ export function DailyTechnicianChecklist() {
                 )}
               >
                 <div className="px-4 sm:px-5 py-3.5 flex items-start gap-3">
-                  {/* Large 44x44px touch target checkbox button */}
                   <button
                     type="button"
                     disabled={!canTick}
@@ -343,7 +468,6 @@ export function DailyTechnicianChecklist() {
                     <Check size={20} strokeWidth={3} />
                   </button>
 
-                  {/* Main Task Body (also tappable for fast mobile check) */}
                   <div className="flex-1 min-w-0 pt-0.5">
                     <button
                       type="button"
@@ -362,7 +486,6 @@ export function DailyTechnicianChecklist() {
                         {item.title}
                       </div>
 
-                      {/* Unboxed clean metadata line with · separators */}
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#94a3b8] mt-1.5">
                         {item.isCompleted ? (
                           <span className="text-emerald-400 font-medium inline-flex items-center gap-1">
@@ -400,15 +523,6 @@ export function DailyTechnicianChecklist() {
                           </>
                         )}
 
-                        {item.appliedRooms && item.appliedRooms.length > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-[#38bdf8] font-medium">
-                              Phòng: {item.appliedRooms.map(r => `P.${r}`).join(', ')}
-                            </span>
-                          </>
-                        )}
-
                         {item.groupId === 'periodic' && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -418,7 +532,6 @@ export function DailyTechnicianChecklist() {
                       </div>
                     </button>
 
-                    {/* Note / Issue display */}
                     {(item.note || item.hasIssue) && (
                       <div
                         className={cn(
@@ -436,46 +549,24 @@ export function DailyTechnicianChecklist() {
                       </div>
                     )}
 
-                    {/* Action strip for secondary task tools */}
                     <div className="flex flex-wrap items-center gap-2 mt-2">
-                      {groupId === 'cleaning_devices' && canTick && (
+                      {(groupId === 'kitchen_check' || groupId === 'daily_evening') && canTick && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setRoomPickerItemId(isRoomPickerOpen ? null : item.id)
-                          }
+                          onClick={() => handleOpenNoteEditor(item)}
                           className={cn(
                             'inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition-colors min-h-[36px]',
-                            isRoomPickerOpen
+                            item.hasIssue
+                              ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                              : isNoteEditorOpen
                               ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#38bdf8]'
-                              : 'bg-[#0f172a]/70 border-white/10 text-[#cbd5e1] hover:text-[#f8fafc]'
+                              : 'bg-[#0f172a]/70 border-white/10 text-[#94a3b8] hover:text-[#f8fafc]'
                           )}
                         >
-                          <Home size={13} />
-                          {item.appliedRooms && item.appliedRooms.length > 0
-                            ? `Đổi phòng (${item.appliedRooms.length})`
-                            : 'Chọn phòng đang dọn'}
+                          <MessageSquarePlus size={13} />
+                          {item.note || item.hasIssue ? 'Sửa ghi chú / lỗi' : 'Ghi chú lỗi'}
                         </button>
                       )}
-
-                      {(groupId === 'kitchen_check' || groupId === 'daily_evening' || groupId === 'cleaning_devices') &&
-                        canTick && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenNoteEditor(item)}
-                            className={cn(
-                              'inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition-colors min-h-[36px]',
-                              item.hasIssue
-                                ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
-                                : isNoteEditorOpen
-                                ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#38bdf8]'
-                                : 'bg-[#0f172a]/70 border-white/10 text-[#94a3b8] hover:text-[#f8fafc]'
-                            )}
-                          >
-                            <MessageSquarePlus size={13} />
-                            {item.note || item.hasIssue ? 'Sửa ghi chú / lỗi' : 'Ghi chú lỗi'}
-                          </button>
-                        )}
 
                       {groupId === 'extra_today' && isLandlord && (
                         <>
@@ -502,43 +593,6 @@ export function DailyTechnicianChecklist() {
                       )}
                     </div>
 
-                    {/* Expandable Room Picker for Dọn phòng & Thiết bị */}
-                    {isRoomPickerOpen && (
-                      <div className="mt-3 p-3 rounded-xl bg-[#0f172a] border border-white/10 space-y-2">
-                        <div className="flex items-center justify-between text-xs text-[#94a3b8]">
-                          <span>Chạm để chọn các phòng đang thực hiện:</span>
-                          <button
-                            type="button"
-                            onClick={() => setRoomPickerItemId(null)}
-                            className="text-[#38bdf8] font-medium px-2 py-0.5"
-                          >
-                            Xong
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {sortedRooms.map(r => {
-                            const selected = (item.appliedRooms || []).includes(r.number);
-                            return (
-                              <button
-                                key={r.id}
-                                type="button"
-                                onClick={() => handleToggleRoomOnItem(item, r.number)}
-                                className={cn(
-                                  'px-3 py-1.5 rounded-lg text-xs font-mono font-medium border transition-colors min-h-[38px]',
-                                  selected
-                                    ? 'bg-[#38bdf8] text-[#0f172a] border-[#38bdf8] font-bold'
-                                    : 'bg-[#1e293b] text-[#cbd5e1] border-white/10 hover:border-[#38bdf8]/50'
-                                )}
-                              >
-                                P.{r.number}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Expandable Quick Fault / Note Editor */}
                     {isNoteEditorOpen && (
                       <div className="mt-3 p-3 rounded-xl bg-[#0f172a] border border-white/10 space-y-2.5">
                         <label className="flex items-center gap-2 text-xs text-rose-300 cursor-pointer select-none">
@@ -585,9 +639,7 @@ export function DailyTechnicianChecklist() {
           {visibleGroupItems.length === 0 && (
             <div className="px-5 py-8 text-center text-xs text-[#94a3b8]">
               {groupAllItems.length === 0
-                ? groupId === 'extra_today'
-                  ? 'Chưa có tác vụ giao thêm nào hôm nay.'
-                  : 'Chưa có đầu việc trong nhóm này.'
+                ? 'Chưa có tác vụ giao thêm nào hôm nay.'
                 : statusFilter === 'pending'
                 ? 'Nhóm này đã hoàn thành toàn bộ công việc hôm nay.'
                 : 'Chưa có công việc nào được tick hoàn thành trong nhóm này.'}
@@ -597,6 +649,18 @@ export function DailyTechnicianChecklist() {
       </section>
     );
   };
+
+  // Filtered rooms for the active weekday card
+  const filteredViewedRooms = useMemo(() => {
+    if (!isViewingTodaySchedule) return viewedScheduledRooms;
+    return viewedScheduledRooms.filter(({ room }) => {
+      const check = roomCleaningChecks[room.id];
+      const allDone = Boolean(check?.acFilter && check?.bathroomDrain && check?.ceilingFan);
+      if (statusFilter === 'pending') return !allDone;
+      if (statusFilter === 'completed') return allDone;
+      return true;
+    });
+  }, [viewedScheduledRooms, isViewingTodaySchedule, roomCleaningChecks, statusFilter]);
 
   return (
     <div className="space-y-5 pb-20 sm:pb-6">
@@ -637,11 +701,14 @@ export function DailyTechnicianChecklist() {
               Checklist Công Việc Kỹ Thuật Viên Hằng Ngày
             </h2>
             <p className="text-xs sm:text-sm text-[#94a3b8]">
+              {stats.roomsTotal > 0
+                ? `Hôm nay có ${stats.roomsTotal} phòng trong lịch vệ sinh hàng tuần (${stats.roomsCompletedCount}/${stats.roomsTotal} phòng xong)`
+                : 'Hôm nay không có phòng theo lịch vệ sinh cố định'}
+              <span aria-hidden="true"> · </span>
               {stats.pending === 0 && stats.total > 0
-                ? 'Toàn bộ công việc trong ngày đã được xác nhận hoàn thành.'
-                : `Còn ${stats.pending} đầu việc cần kiểm tra & xác nhận trong ngày${
-                    stats.issueCount > 0 ? ` · ${stats.issueCount} mục đang ghi nhận lỗi` : ''
-                  }.`}
+                ? 'Đã hoàn tất toàn bộ công việc trong ngày.'
+                : `Còn ${stats.pending} đầu việc cần xác nhận`}
+              {stats.issueCount > 0 ? ` · ${stats.issueCount} mục đang báo lỗi` : ''}
             </p>
           </div>
 
@@ -726,11 +793,9 @@ export function DailyTechnicianChecklist() {
             ))}
           </div>
 
-          {!isLandlord && (
-            <p className="text-xs text-[#94a3b8]">
-              Chạm vào ô vuông hoặc tên công việc để xác nhận hoàn thành nhanh.
-            </p>
-          )}
+          <p className="text-xs text-[#94a3b8]">
+            Chạm vào ô vuông hoặc dòng công việc để tick xác nhận hoàn thành nhanh.
+          </p>
         </div>
       </div>
 
@@ -874,17 +939,356 @@ export function DailyTechnicianChecklist() {
         </form>
       )}
 
-      {/* Checklist Groups Grid */}
+      {/* SECTION 1: DỌN PHÒNG & THIẾT BỊ (TỪ DANH MỤC VỆ SINH HÀNG TUẦN) */}
+      <section className="bg-[#1e293b]/85 border border-white/10 rounded-2xl overflow-hidden">
+        <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/10 text-[#38bdf8] flex items-center justify-center shrink-0 mt-0.5">
+              <Sparkles size={18} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-semibold text-[#f8fafc]">
+                  Dọn phòng &amp; Thiết bị (Theo Danh mục Vệ sinh hàng tuần)
+                </h2>
+                <span className="text-xs font-mono tabular-nums text-[#94a3b8]">
+                  <span aria-hidden="true">· </span>
+                  {stats.roomStepsDone}/{stats.roomStepsTotal} hạng mục hôm nay
+                </span>
+              </div>
+              <p className="text-xs text-[#94a3b8] mt-0.5">
+                Mỗi phòng đến lịch dọn đều có 3 đầu việc bắt buộc: lưới lọc điều hòa, cống thoát nước nhà vệ sinh và quạt trần.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isViewingTodaySchedule && canTick && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowAddRoomPicker(!showAddRoomPicker)}
+                className="whitespace-nowrap shrink-0 border-white/15 text-[#f8fafc] min-h-[38px]"
+              >
+                <Plus size={14} className="mr-1" />
+                Thêm phòng dọn phát sinh
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Day-of-week selector showing weekly cleaning schedule */}
+        <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0f172a]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {WEEKDAYS_META.map(w => {
+              const dayCount = getScheduledRoomsForDay(w.day, w.day === todayDayOfWeek).length;
+              const isToday = w.day === todayDayOfWeek;
+              const isSelected = w.day === selectedWeekday;
+              return (
+                <button
+                  key={w.day}
+                  type="button"
+                  onClick={() => setSelectedWeekday(w.day)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] border',
+                    isSelected
+                      ? 'bg-[#38bdf8] text-[#0f172a] border-[#38bdf8] font-semibold'
+                      : 'bg-[#0f172a]/70 text-[#94a3b8] border-white/10 hover:text-[#f8fafc]'
+                  )}
+                >
+                  {isToday ? `Hôm nay (${w.short})` : w.short}
+                  <span className={cn('ml-1 font-mono', isSelected ? 'text-[#0f172a]/80' : 'text-[#64748b]')}>
+                    ({dayCount})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {!isViewingTodaySchedule && (
+            <div className="flex items-center gap-2 text-xs text-amber-300">
+              <CalendarDays size={14} />
+              <span>
+                Đang xem lịch dự kiến {WEEKDAYS_META.find(w => w.day === selectedWeekday)?.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedWeekday(todayDayOfWeek)}
+                className="text-[#38bdf8] underline font-medium ml-1"
+              >
+                Về hôm nay
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Optional Ad-hoc Cleaning Room Picker */}
+        {showAddRoomPicker && isViewingTodaySchedule && (
+          <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#0f172a]/60 space-y-2">
+            <div className="flex items-center justify-between text-xs text-[#cbd5e1]">
+              <span>Chọn thêm phòng cần dọn ngoài lịch cố định hôm nay:</span>
+              <button
+                type="button"
+                onClick={() => setShowAddRoomPicker(false)}
+                className="text-[#38bdf8] font-medium"
+              >
+                Đóng
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {sortedRooms.map(r => {
+                const inSchedule = todayScheduledRooms.some(item => item.room.id === r.id);
+                const isExtra = (dailyChecklist?.extraCleaningRoomIds || []).includes(r.id);
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={inSchedule && !isExtra}
+                    onClick={() => toggleExtraCleaningRoom(r.id)}
+                    className={cn(
+                      'px-3 py-1.5 rounded-lg text-xs font-mono border min-h-[38px] transition-colors',
+                      isExtra
+                        ? 'bg-[#38bdf8] text-[#0f172a] border-[#38bdf8] font-bold'
+                        : inSchedule
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 opacity-75 cursor-not-allowed'
+                        : 'bg-[#1e293b] text-[#cbd5e1] border-white/10 hover:border-[#38bdf8]'
+                    )}
+                  >
+                    P.{r.number}
+                    {inSchedule && !isExtra ? ' (theo lịch)' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Per-Room 3-Step Cleaning Cards */}
+        <div className="p-4 sm:p-5">
+          {filteredViewedRooms.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {filteredViewedRooms.map(({ room, time, source }) => {
+                const check: RoomCleaningTaskCheck = roomCleaningChecks[room.id] || {
+                  acFilter: false,
+                  bathroomDrain: false,
+                  ceilingFan: false,
+                };
+                const doneCount =
+                  (check.acFilter ? 1 : 0) +
+                  (check.bathroomDrain ? 1 : 0) +
+                  (check.ceilingFan ? 1 : 0);
+                const allDone = doneCount === 3;
+                const isEditingRoomNote = roomNoteId === room.id;
+
+                return (
+                  <div
+                    key={room.id}
+                    className={cn(
+                      'rounded-xl border p-4 flex flex-col justify-between transition-colors',
+                      isViewingTodaySchedule && allDone
+                        ? 'bg-emerald-500/[0.06] border-emerald-500/30'
+                        : 'bg-[#0f172a]/70 border-white/10'
+                    )}
+                  >
+                    <div>
+                      {/* Room Header */}
+                      <div className="flex items-start justify-between gap-2 pb-3 border-b border-white/10">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg font-bold text-[#f8fafc] font-mono">
+                              Phòng {room.number}
+                            </span>
+                            {source === 'extra' && (
+                              <span className="text-[11px] text-[#38bdf8]">Phát sinh</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#94a3b8] mt-0.5 flex items-center gap-1.5">
+                            <Clock size={12} className="text-[#38bdf8]" />
+                            <span>Khung giờ: {time}</span>
+                            {isViewingTodaySchedule && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={cn(
+                                    'font-mono font-semibold',
+                                    allDone ? 'text-emerald-400' : 'text-amber-400'
+                                  )}
+                                >
+                                  {doneCount}/3 xong
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {isViewingTodaySchedule && canTick && (
+                          <button
+                            type="button"
+                            onClick={() => completeAllRoomCleaningSteps(room.id)}
+                            className={cn(
+                              'px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 min-h-[36px]',
+                              allDone
+                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                : 'bg-[#1e293b] border-white/15 text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#38bdf8]'
+                            )}
+                          >
+                            {allDone ? 'Đã xong 3/3' : 'Tick xong hết'}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 3 Room Device Cleaning Checkboxes */}
+                      <div className="divide-y divide-white/5 mt-1">
+                        {ROOM_CLEANING_STEPS.map(step => {
+                          const checked = isViewingTodaySchedule ? check[step.key] : false;
+                          return (
+                            <button
+                              key={step.key}
+                              type="button"
+                              disabled={!isViewingTodaySchedule || !canTick}
+                              onClick={() => toggleRoomCleaningStep(room.id, step.key)}
+                              className={cn(
+                                'w-full py-2.5 flex items-center gap-3 text-left transition-colors min-h-[48px]',
+                                isViewingTodaySchedule && canTick
+                                  ? 'hover:bg-white/[0.02] cursor-pointer'
+                                  : 'opacity-70 cursor-default'
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors',
+                                  checked
+                                    ? 'bg-emerald-500 border-emerald-400 text-[#0f172a]'
+                                    : 'bg-[#1e293b] border-white/20 text-transparent'
+                                )}
+                              >
+                                <Check size={16} strokeWidth={3} />
+                              </span>
+                              <span
+                                className={cn(
+                                  'text-xs sm:text-sm leading-snug',
+                                  checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                )}
+                              >
+                                {step.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Completion timestamp & Room note */}
+                    {isViewingTodaySchedule && (
+                      <div className="pt-2.5 mt-2 border-t border-white/10 space-y-2">
+                        {allDone && check.completedAt && (
+                          <div className="text-[11px] text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 size={12} />
+                            <span>
+                              Hoàn tất lúc {formatTimeHHMM(check.completedAt)}
+                              {check.completedBy ? ` · ${check.completedBy}` : ''}
+                            </span>
+                          </div>
+                        )}
+
+                        {check.note && !isEditingRoomNote && (
+                          <div className="text-xs text-amber-300">Ghi chú: {check.note}</div>
+                        )}
+
+                        {isEditingRoomNote ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={tempRoomNote}
+                              onChange={e => setTempRoomNote(e.target.value)}
+                              placeholder="Ghi chú tình trạng máy lạnh / cống / quạt..."
+                              className="w-full bg-[#1e293b] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setRoomNoteId(null)}
+                                className="px-2.5 py-1 text-xs text-[#94a3b8] hover:text-[#f8fafc]"
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await updateRoomCleaningNote(room.id, tempRoomNote);
+                                  setRoomNoteId(null);
+                                  showFeedback(`Đã lưu ghi chú cho Phòng ${room.number}.`);
+                                }}
+                                className="px-2.5 py-1 rounded bg-[#38bdf8] text-[#0f172a] text-xs font-semibold"
+                              >
+                                Lưu
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          canTick && (
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRoomNoteId(room.id);
+                                  setTempRoomNote(check.note || '');
+                                }}
+                                className="text-[11px] text-[#94a3b8] hover:text-[#38bdf8] inline-flex items-center gap-1 py-1"
+                              >
+                                <MessageSquarePlus size={12} />
+                                {check.note ? 'Sửa ghi chú phòng' : 'Thêm ghi chú phòng'}
+                              </button>
+                              {source === 'extra' && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExtraCleaningRoom(room.id)}
+                                  className="text-[11px] text-rose-400 hover:underline py-1"
+                                >
+                                  Bỏ phòng này
+                                </button>
+                              )}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-8 text-center text-sm text-[#94a3b8] space-y-2">
+              <p>
+                {viewedScheduledRooms.length === 0
+                  ? `${WEEKDAYS_META.find(w => w.day === selectedWeekday)?.label} không có phòng nào trong danh mục vệ sinh hàng tuần.`
+                  : statusFilter === 'pending'
+                  ? 'Tất cả các phòng hôm nay đều đã hoàn tất 3 hạng mục vệ sinh.'
+                  : 'Chưa có phòng nào hoàn tất đủ 3 hạng mục vệ sinh hôm nay.'}
+              </p>
+              {isViewingTodaySchedule && viewedScheduledRooms.length === 0 && canTick && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddRoomPicker(true)}
+                  className="text-xs text-[#38bdf8] underline font-medium"
+                >
+                  + Chọn phòng cần dọn phát sinh hôm nay
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 2-5: GIAO THÊM TRONG NGÀY, BẾP, THƯỜNG NGÀY & CA TỐI, ĐỊNH KỲ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        {/* Highlight "Giao thêm trong ngày" across full width when items exist or landlord wants quick view */}
         {renderGroupCard('extra_today', true)}
-        {renderGroupCard('cleaning_devices')}
         {renderGroupCard('kitchen_check')}
         {renderGroupCard('daily_evening')}
-        {renderGroupCard('periodic')}
+        {renderGroupCard('periodic', true)}
       </div>
 
-      {/* Mobile Sticky Quick Action Bar (only on small screens, compact <= 10% viewport height) */}
+      {/* Mobile Sticky Quick Action Bar (compact <= 10% viewport height) */}
       {isLandlord && !showAddForm && (
         <div className="sm:hidden fixed bottom-0 left-0 right-0 z-30 p-3 bg-[#0f172a]/95 backdrop-blur-md border-t border-white/10">
           <button
@@ -915,8 +1319,8 @@ export function DailyTechnicianChecklist() {
             <div className="p-5 space-y-4 text-sm text-[#cbd5e1]">
               <div className="space-y-2 text-xs bg-[#0f172a]/70 border border-white/10 rounded-xl p-3.5 text-[#94a3b8]">
                 <p className="text-[#f8fafc] font-medium">Thao tác này sẽ thực hiện:</p>
-                <p>· Đưa toàn bộ đầu việc hằng ngày về trạng thái Chưa làm.</p>
-                <p>· Giữ nguyên danh sách công việc lặp lại mặc định.</p>
+                <p>· Đưa trạng thái dọn phòng theo lịch tuần hôm nay và đầu việc hằng ngày về Chưa làm.</p>
+                <p>· Giữ nguyên danh sách công việc lặp lại mặc định và lịch vệ sinh hàng tuần.</p>
                 <p>
                   · Giữ nguyên lịch sử chu kỳ của nhóm Định kỳ (Lau thang máy hằng tuần / Sân thượng 2 tuần/lần).
                 </p>

@@ -290,10 +290,21 @@ export interface DailyChecklistItem {
   createdAt?: string;
 }
 
+export interface RoomCleaningTaskCheck {
+  acFilter: boolean;
+  bathroomDrain: boolean;
+  ceilingFan: boolean;
+  completedAt?: string;
+  completedBy?: string;
+  note?: string;
+}
+
 export interface DailyChecklistState {
   activeDate: string;
   lastResetAt?: string;
   items: DailyChecklistItem[];
+  roomCleaningChecks?: Record<string, RoomCleaningTaskCheck>;
+  extraCleaningRoomIds?: string[];
 }
 
 export const DAILY_CHECKLIST_GROUPS: {

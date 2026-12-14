@@ -5,7 +5,7 @@ import { CheckCircle, Clock, Calendar, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { CleaningSchedule } from '../lib/utils';
 
-export function Cleaning() {
+export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void } = {}) {
   const { role, rooms, cleaningSchedules, addCleaningSchedule, updateCleaningSchedule, updateRoom } = useAppContext();
   const [showForm, setShowForm] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState('');
@@ -58,9 +58,17 @@ export function Cleaning() {
       
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-[#f8fafc]">Danh sách Công việc Dọn phòng</h1>
-          <p className="text-[#94a3b8] text-sm">Danh sách các phòng cần được dọn dẹp, sắp xếp theo thời gian ưu tiên.</p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-[#f8fafc]">Danh sách Công việc Dọn phòng</h1>
+            <p className="text-[#94a3b8] text-sm">Danh sách các phòng cần được dọn dẹp, sắp xếp theo thời gian ưu tiên.</p>
+          </div>
+          {onNavigate && (
+            <Button onClick={() => onNavigate('tasks')} className="min-h-[42px] whitespace-nowrap shrink-0">
+              <CheckCircle size={16} className="mr-1.5" />
+              Mở Checklist dọn phòng hằng ngày
+            </Button>
+          )}
         </div>
         
         {activeTasks.length === 0 ? (
@@ -141,11 +149,17 @@ export function Cleaning() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#f8fafc]">Quản lý Lịch Vệ sinh</h1>
-          <p className="text-[#94a3b8] text-sm">Giao diện phân bổ và theo dõi lịch dọn phòng theo thời gian thực.</p>
+          <p className="text-[#94a3b8] text-sm">Giao diện phân bổ và theo dõi lịch dọn phòng hàng tuần theo thời gian thực.</p>
         </div>
+        {onNavigate && (
+          <Button variant="outline" onClick={() => onNavigate('tasks')} className="border-white/15 text-[#f8fafc] whitespace-nowrap shrink-0">
+            <CheckCircle size={15} className="mr-1.5 text-[#38bdf8]" />
+            Xem Checklist Kỹ Thuật Viên
+          </Button>
+        )}
       </div>
 
       {showForm && (

@@ -108,12 +108,12 @@ export function Layout() {
     
     try {
       switch (activeScreen) {
-        case 'dashboard': return <Dashboard />;
+        case 'dashboard': return <Dashboard onNavigate={setActiveScreen} />;
         case 'newsfeed': return <DailyNewsfeed />;
         case 'tasks': return <Tasks />;
         case 'rooms': return <RoomList />;
         case 'maintenance': return <Maintenance />;
-        case 'cleaning': return <Cleaning />;
+        case 'cleaning': return <Cleaning onNavigate={setActiveScreen} />;
         case 'electricity': return <Electricity />;
         case 'billing': return <Billing />;
         case 'reports': return <Reports />;
