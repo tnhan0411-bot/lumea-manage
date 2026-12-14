@@ -1261,6 +1261,123 @@ Yêu cầu trường dữ liệu:
     }
   });
 
+  const verifyAdminRecovery = (globalData: any, recoveryPassword: string): boolean => {
+    const candidate = recoveryPassword.trim();
+    if (!candidate) return false;
+
+    const envRecoveryCode = process.env.ADMIN_RECOVERY_CODE?.trim();
+    if (envRecoveryCode && candidate === envRecoveryCode) {
+      return true;
+    }
+
+    if (typeof globalData?.recoveryCode === 'string' && globalData.recoveryCode.length > 0 && candidate === globalData.recoveryCode) {
+      return true;
+    }
+
+    const users = Array.isArray(globalData?.usersList) ? globalData.usersList : [];
+    return users.some((u: any) => u?.role === 'landlord' && typeof u?.password === 'string' && u.password === candidate);
+  };
+
+  const formatRecoveredUsers = (users: any[]) =>
+    users.map((u: any) => ({
+      id: String(u?.id || ''),
+      name: String(u?.name || ''),
+      email: String(u?.email || ''),
+      phone: String(u?.phone || ''),
+      role: String(u?.role || 'tenant'),
+      password: String(u?.password || ''),
+    }));
+
+  app.post("/api/auth/recover-users", async (req, res) => {
+    try {
+      const recoveryPassword = typeof req.body?.recoveryPassword === 'string' ? req.body.recoveryPassword : '';
+      if (!recoveryPassword.trim()) {
+        return res.status(400).json({ error: "Vui lòng nhập mật khẩu quản trị để xác minh." });
+      }
+      if (!db) {
+        return res.status(503).json({ error: "Hệ thống dữ liệu chưa sẵn sàng." });
+      }
+
+      const stateDocRef = doc(db, 'state', 'global');
+      const stateSnap = await getDoc(stateDocRef);
+      if (!stateSnap.exists()) {
+        return res.status(404).json({ error: "Không tìm thấy dữ liệu tài khoản." });
+      }
+
+      const globalData = stateSnap.data() || {};
+      if (!verifyAdminRecovery(globalData, recoveryPassword)) {
+        return res.status(401).json({ error: "Mật khẩu xác minh quản trị không chính xác." });
+      }
+
+      const users = Array.isArray(globalData.usersList) ? globalData.usersList : [];
+      if (!globalData.recoveryCode && !process.env.ADMIN_RECOVERY_CODE) {
+        await setDoc(stateDocRef, { recoveryCode: recoveryPassword.trim() }, { merge: true });
+      }
+
+      res.json({
+        success: true,
+        users: formatRecoveredUsers(users),
+      });
+    } catch (err: any) {
+      console.error("Error recovering users:", err);
+      res.status(500).json({ error: "Lỗi hệ thống khi khôi phục thông tin tài khoản." });
+    }
+  });
+
+  app.post("/api/auth/reset-user-password", async (req, res) => {
+    try {
+      const recoveryPassword = typeof req.body?.recoveryPassword === 'string' ? req.body.recoveryPassword : '';
+      const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+      if (!recoveryPassword.trim() || !userId) {
+        return res.status(400).json({ error: "Thiếu thông tin xác minh hoặc tài khoản cần cập nhật." });
+      }
+      if (newPassword.trim().length < 6) {
+        return res.status(400).json({ error: "Mật khẩu mới phải có ít nhất 6 ký tự." });
+      }
+      if (!db) {
+        return res.status(503).json({ error: "Hệ thống dữ liệu chưa sẵn sàng." });
+      }
+
+      const stateDocRef = doc(db, 'state', 'global');
+      const stateSnap = await getDoc(stateDocRef);
+      if (!stateSnap.exists()) {
+        return res.status(404).json({ error: "Không tìm thấy dữ liệu tài khoản." });
+      }
+
+      const globalData = stateSnap.data() || {};
+      if (!verifyAdminRecovery(globalData, recoveryPassword)) {
+        return res.status(401).json({ error: "Mật khẩu xác minh quản trị không chính xác." });
+      }
+
+      const users = Array.isArray(globalData.usersList) ? globalData.usersList : [];
+      const targetExists = users.some((u: any) => u?.id === userId);
+      if (!targetExists) {
+        return res.status(404).json({ error: "Không tìm thấy tài khoản người dùng." });
+      }
+
+      const trimmedNewPassword = newPassword.trim();
+      const updatedUsers = users.map((u: any) =>
+        u?.id === userId ? { ...u, password: trimmedNewPassword } : u
+      );
+
+      const payload: Record<string, any> = { usersList: updatedUsers };
+      if (!globalData.recoveryCode && !process.env.ADMIN_RECOVERY_CODE) {
+        payload.recoveryCode = recoveryPassword.trim();
+      }
+      await setDoc(stateDocRef, payload, { merge: true });
+
+      res.json({
+        success: true,
+        users: formatRecoveredUsers(updatedUsers),
+      });
+    } catch (err: any) {
+      console.error("Error resetting user password:", err);
+      res.status(500).json({ error: "Lỗi hệ thống khi cập nhật mật khẩu." });
+    }
+  });
+
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
   });

@@ -178,17 +178,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             })));
           }
           if (data.usersList) {
-            const updatedUsers = data.usersList.map((u: User) => ({
-              ...u,
-              password: u.password === 'password123' ? '123456' : u.password
-            }));
-            setUsersList(updatedUsers);
+            setUsersList(data.usersList);
           }
         } else {
           // Init remote document first time
           const updatedUsers = INITIAL_USERS.map(u => ({
             ...u,
-            password: '123456'
           }));
           setDoc(doc(db, 'state', 'global'), {
             rooms: INITIAL_ROOMS,
@@ -243,7 +238,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [user, usersList, isLoaded]);
  
   const login = (email: string, pass: string) => {
-    const foundUser = usersList.find(u => u.email === email && u.password === pass);
+    const normalizedEmail = email.trim().toLowerCase();
+    const foundUser = usersList.find(
+      u => (u.email || '').trim().toLowerCase() === normalizedEmail && u.password === pass
+    );
     if (foundUser) {
       setUser(foundUser);
       return true;
