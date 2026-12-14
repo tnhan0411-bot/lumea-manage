@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Card, CardHeader, CardContent, Badge, Button } from './ui';
 import { useAppContext } from '../lib/context';
 import { Task, TaskItem } from '../lib/utils';
-import { CheckSquare, Square, Plus, Trash2, CalendarClock, User, Clock, CheckCircle, Home, Printer, FileSpreadsheet } from 'lucide-react';
+import { CheckSquare, Square, Plus, Trash2, CalendarClock, User, CheckCircle, Home, Printer, FileSpreadsheet, ListChecks, ClipboardList } from 'lucide-react';
 import { cn, formatDate } from '../lib/utils';
 import ExcelJS from 'exceljs';
+import { DailyTechnicianChecklist } from './DailyTechnicianChecklist';
 
 export function Tasks() {
   const { user, role, tasks, addTask, updateTask, deleteTask, usersList, rooms } = useAppContext();
+  const [activeView, setActiveView] = useState<'daily_checklist' | 'assigned_tasks'>('daily_checklist');
+  const [exportError, setExportError] = useState<string | null>(null);
   
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -198,16 +201,14 @@ export function Tasks() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error(error);
-      alert('Đã xảy ra lỗi khi xuất file excel.');
+      setExportError('Đã xảy ra lỗi khi xuất file Excel.');
     } finally {
       setIsExportingExcel(false);
     }
   };
 
-  // PDF Export Handler for Maintenance Report
+  // PDF Export Handler for Maintenance Report (hidden iframe to respect iframe environment)
   const handleExportMaintenancePDF = () => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
 
     let html = `
       <html>
@@ -294,20 +295,83 @@ export function Tasks() {
       </html>
     `;
 
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.onload = function() {
-      printWindow.focus();
-      printWindow.print();
-    };
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(html);
+      doc.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => {
+          if (document.body.contains(iframe)) {
+            document.body.removeChild(iframe);
+          }
+        }, 1000);
+      }, 200);
+    } else if (document.body.contains(iframe)) {
+      document.body.removeChild(iframe);
+    }
   };
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Top View Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#334155] pb-3">
+        <div className="flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveView('daily_checklist')}
+            className={cn(
+              'inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 min-h-[42px]',
+              activeView === 'daily_checklist'
+                ? 'bg-[#38bdf8] text-[#0f172a] font-semibold'
+                : 'bg-[#1e293b]/80 text-[#94a3b8] hover:text-[#f8fafc] border border-white/10'
+            )}
+          >
+            <ListChecks size={17} />
+            Checklist hằng ngày
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('assigned_tasks')}
+            className={cn(
+              'inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 min-h-[42px]',
+              activeView === 'assigned_tasks'
+                ? 'bg-[#38bdf8] text-[#0f172a] font-semibold'
+                : 'bg-[#1e293b]/80 text-[#94a3b8] hover:text-[#f8fafc] border border-white/10'
+            )}
+          >
+            <ClipboardList size={17} />
+            Công việc phân công &amp; Báo cáo ({visibleTasks.length})
+          </button>
+        </div>
+      </div>
+
+      {exportError && (
+        <div className="px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex justify-between items-center">
+          <span>{exportError}</span>
+          <button onClick={() => setExportError(null)} className="underline ml-3">Đóng</button>
+        </div>
+      )}
+
+      {activeView === 'daily_checklist' ? (
+        <DailyTechnicianChecklist />
+      ) : (
+        <>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-           <h1 className="text-3xl font-bold text-[#f8fafc]">Quản lý, Phân công & Checklist</h1>
-           <p className="text-[#94a3b8] mt-1 text-sm">Theo dõi tiến độ công việc bảo trì & dọn dẹp</p>
+           <h1 className="text-2xl font-bold text-[#f8fafc]">Công việc phân công theo phòng</h1>
+           <p className="text-[#94a3b8] mt-1 text-sm">Theo dõi tiến độ các phiếu giao việc chi tiết &amp; xuất báo cáo theo phòng</p>
         </div>
         
         <div className="flex flex-col sm:flex-row items-center gap-4">
@@ -606,6 +670,8 @@ export function Tasks() {
          )}
       </div>
       </>
+      )}
+        </>
       )}
     </div>
   );

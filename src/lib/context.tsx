@@ -4,7 +4,8 @@ import { getFirestore, initializeFirestore, persistentLocalCache, persistentMult
 import firebaseConfig from '../../firebase-applet-config.json';
 import { 
   Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog, PaymentMethod,
-  INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS,
+  DailyChecklistItem, DailyChecklistState,
+  INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS, INITIAL_DAILY_CHECKLIST,
   calculateRentForMonth
 } from './utils';
 import { calculateNextCleaningDate } from './scheduleHelper';
@@ -74,6 +75,12 @@ interface AppState {
   addMaintenanceLog: (log: MaintenanceLog) => Promise<void>;
   updateMaintenanceLog: (id: string, updates: Partial<MaintenanceLog>) => Promise<void>;
   deleteMaintenanceLog: (id: string) => Promise<void>;
+  dailyChecklist: DailyChecklistState;
+  toggleDailyChecklistItem: (id: string) => Promise<void>;
+  updateDailyChecklistItem: (id: string, updates: Partial<DailyChecklistItem>) => Promise<void>;
+  addDailyChecklistItem: (item: DailyChecklistItem) => Promise<void>;
+  deleteDailyChecklistItem: (id: string) => Promise<void>;
+  resetDailyChecklist: (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => Promise<void>;
   checkMonthlyBilling: () => { pendingRooms: Room[], generateAll: () => void };
 }
 
@@ -93,6 +100,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cleaningSchedules, setCleaningSchedules] = useState<CleaningSchedule[]>(INITIAL_CLEANING_SCHEDULES);
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
   const [maintenanceLogs, setMaintenanceLogs] = useState<MaintenanceLog[]>(INITIAL_MAINTENANCE_LOGS);
+  const [dailyChecklist, setDailyChecklist] = useState<DailyChecklistState>(INITIAL_DAILY_CHECKLIST);
   const [appName, setAppNameState] = useState<string>('Căn Hộ Nam Cầu Trần Thị Lý');
   const [customMonths, setCustomMonths] = useState<Record<string, string>>({});
  
@@ -126,6 +134,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } else {
             setMaintenanceLogs(INITIAL_MAINTENANCE_LOGS);
             setDoc(doc(db, 'state', 'global'), { maintenanceLogs: INITIAL_MAINTENANCE_LOGS }, { merge: true }).catch(err => console.error('Error seeding maintenanceLogs:', err));
+          }
+          if (data.dailyChecklist && Array.isArray(data.dailyChecklist.items)) {
+            setDailyChecklist(data.dailyChecklist);
+          } else {
+            setDailyChecklist(INITIAL_DAILY_CHECKLIST);
+            setDoc(doc(db, 'state', 'global'), { dailyChecklist: INITIAL_DAILY_CHECKLIST }, { merge: true }).catch(err => console.error('Error seeding dailyChecklist:', err));
           }
           if (data.appName) setAppNameState(data.appName);
           if (data.customMonths) setCustomMonths(data.customMonths);
@@ -182,7 +196,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             expenses: INITIAL_EXPENSES,
             usersList: updatedUsers,
             tasks: INITIAL_TASKS,
-            maintenanceLogs: INITIAL_MAINTENANCE_LOGS
+            maintenanceLogs: INITIAL_MAINTENANCE_LOGS,
+            dailyChecklist: INITIAL_DAILY_CHECKLIST
           });
         }
       } catch (e) {
@@ -640,6 +655,112 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('maintenanceLogs', newItems);
   };
 
+  const toggleDailyChecklistItem = async (id: string) => {
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.split('T')[0];
+    const nextItems = dailyChecklist.items.map(item => {
+      if (item.id !== id) return item;
+      const nextDone = !item.isCompleted;
+      return {
+        ...item,
+        isCompleted: nextDone,
+        completedAt: nextDone ? nowIso : undefined,
+        completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
+        lastCompletedDate:
+          nextDone && (item.recurrence === 'weekly' || item.recurrence === 'biweekly')
+            ? todayStr
+            : item.lastCompletedDate,
+      };
+    });
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      items: nextItems,
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const updateDailyChecklistItem = async (id: string, updates: Partial<DailyChecklistItem>) => {
+    const nextItems = dailyChecklist.items.map(item =>
+      item.id === id ? { ...item, ...updates } : item
+    );
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      items: nextItems,
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const addDailyChecklistItem = async (item: DailyChecklistItem) => {
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      items: [...dailyChecklist.items, item],
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const deleteDailyChecklistItem = async (id: string) => {
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      items: dailyChecklist.items.filter(item => item.id !== id),
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const resetDailyChecklist = async (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => {
+    const nowIso = new Date().toISOString();
+    const todayStr = nowIso.split('T')[0];
+    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+
+    const nextItems = dailyChecklist.items
+      .filter(item => {
+        if (item.groupId !== 'extra_today') return true;
+        if (options?.clearAllExtra) return false;
+        if (options?.clearCompletedExtra && item.isCompleted) return false;
+        return true;
+      })
+      .map(item => {
+        if (item.groupId === 'extra_today') {
+          return item;
+        }
+        if (item.recurrence === 'weekly' || item.recurrence === 'biweekly') {
+          const cycleDays = item.recurrence === 'weekly' ? 7 : 14;
+          let stillWithinCycle = false;
+          if (item.lastCompletedDate) {
+            const lastMs = new Date(`${item.lastCompletedDate}T00:00:00`).getTime();
+            const diffDays = Math.floor((todayMs - lastMs) / (1000 * 60 * 60 * 24));
+            stillWithinCycle = diffDays >= 0 && diffDays < cycleDays;
+          }
+          return {
+            ...item,
+            isCompleted: stillWithinCycle ? item.isCompleted : false,
+            completedAt: stillWithinCycle ? item.completedAt : undefined,
+            completedBy: stillWithinCycle ? item.completedBy : undefined,
+          };
+        }
+        return {
+          ...item,
+          isCompleted: false,
+          completedAt: undefined,
+          completedBy: undefined,
+          appliedRooms: item.groupId === 'cleaning_devices' ? [] : item.appliedRooms,
+          hasIssue: false,
+          note: '',
+        };
+      });
+
+    const nextState: DailyChecklistState = {
+      activeDate: todayStr,
+      lastResetAt: nowIso,
+      items: nextItems,
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
   const role = user?.role || null;
 
   useEffect(() => {
@@ -713,6 +834,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addMaintenanceLog,
       updateMaintenanceLog,
       deleteMaintenanceLog,
+      dailyChecklist,
+      toggleDailyChecklistItem,
+      updateDailyChecklistItem,
+      addDailyChecklistItem,
+      deleteDailyChecklistItem,
+      resetDailyChecklist,
       checkMonthlyBilling,
     }}>
       {children}

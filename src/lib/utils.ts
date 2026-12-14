@@ -264,6 +264,70 @@ export interface Task {
   createdAt: string;
 }
 
+export type DailyChecklistGroupId =
+  | 'cleaning_devices'
+  | 'kitchen_check'
+  | 'daily_evening'
+  | 'periodic'
+  | 'extra_today';
+
+export type DailyChecklistRecurrence = 'daily' | 'weekly' | 'biweekly' | 'once';
+
+export interface DailyChecklistItem {
+  id: string;
+  groupId: DailyChecklistGroupId;
+  title: string;
+  recurrence: DailyChecklistRecurrence;
+  timeHint?: string;
+  roomOrArea?: string;
+  appliedRooms?: string[];
+  note?: string;
+  hasIssue?: boolean;
+  isCompleted: boolean;
+  completedAt?: string;
+  completedBy?: string;
+  lastCompletedDate?: string;
+  createdAt?: string;
+}
+
+export interface DailyChecklistState {
+  activeDate: string;
+  lastResetAt?: string;
+  items: DailyChecklistItem[];
+}
+
+export const DAILY_CHECKLIST_GROUPS: {
+  id: DailyChecklistGroupId;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    id: 'cleaning_devices',
+    title: 'Dọn phòng & Thiết bị',
+    subtitle: 'Chọn phòng đang dọn để gắn vào đầu việc tương ứng',
+  },
+  {
+    id: 'kitchen_check',
+    title: 'Kiểm tra khu vực bếp',
+    subtitle: 'Ghi chú nhanh ngay tại dòng nếu phát hiện lỗi hoặc hư hỏng',
+  },
+  {
+    id: 'daily_evening',
+    title: 'Thường ngày & Ca tối',
+    subtitle: 'Kiểm tra vệ sinh chung, đèn chiếu sáng và chốt an ninh mốc 23:00',
+  },
+  {
+    id: 'periodic',
+    title: 'Định kỳ (Hàng tuần / 2 tuần)',
+    subtitle: 'Tự động lưu mốc hoàn thành gần nhất khi reset sang ngày mới',
+  },
+  {
+    id: 'extra_today',
+    title: 'Giao thêm trong ngày',
+    subtitle: 'Tác vụ phát sinh do quản lý / chủ nhà giao riêng hôm nay',
+  },
+];
+
 export type PaymentMethod = 'cash' | 'transfer' | 'ewallet';
 
 export function getPaymentMethodLabel(method?: string | null): string {
@@ -652,4 +716,130 @@ export const INITIAL_MAINTENANCE_LOGS: MaintenanceLog[] = [
     createdAt: '2026-11-14T08:40:00.000Z',
   },
 ];
+
+export const INITIAL_DAILY_CHECKLIST: DailyChecklistState = {
+  activeDate: new Date().toISOString().split('T')[0],
+  items: [
+    // 1. Dọn phòng & Thiết bị
+    {
+      id: 'dc-ac-filter',
+      groupId: 'cleaning_devices',
+      title: 'Vệ sinh lưới lọc điều hòa (máy lạnh)',
+      recurrence: 'daily',
+      appliedRooms: [],
+      isCompleted: false,
+    },
+    {
+      id: 'dc-drain',
+      groupId: 'cleaning_devices',
+      title: 'Vệ sinh cống thoát nước nhà vệ sinh',
+      recurrence: 'daily',
+      appliedRooms: [],
+      isCompleted: false,
+    },
+    {
+      id: 'dc-ceiling-fan',
+      groupId: 'cleaning_devices',
+      title: 'Vệ sinh quạt trần',
+      recurrence: 'daily',
+      appliedRooms: [],
+      isCompleted: false,
+    },
+    // 2. Kiểm tra khu vực bếp
+    {
+      id: 'dc-kitchen-stove',
+      groupId: 'kitchen_check',
+      title: 'Kiểm tra tình trạng bếp từ',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-kitchen-fridge',
+      groupId: 'kitchen_check',
+      title: 'Kiểm tra tình trạng tủ lạnh',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-kitchen-microwave',
+      groupId: 'kitchen_check',
+      title: 'Kiểm tra tình trạng lò vi sóng',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-kitchen-hood',
+      groupId: 'kitchen_check',
+      title: 'Kiểm tra tình trạng hút mùi',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-kitchen-other',
+      groupId: 'kitchen_check',
+      title: 'Kiểm tra thiết bị bếp khác (ấm siêu tốc, nồi cơm, vòi rửa...)',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    // 3. Thường ngày & Ca tối
+    {
+      id: 'dc-yard-check',
+      groupId: 'daily_evening',
+      title: 'Kiểm tra sân nhà',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-sweep-hallway',
+      groupId: 'daily_evening',
+      title: 'Quét sân, lau nhà đảm bảo hành lang sạch sẽ đón khách',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-lights-schedule',
+      groupId: 'daily_evening',
+      title: 'Tắt / bật đèn đúng giờ',
+      recurrence: 'daily',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-night-patrol',
+      groupId: 'daily_evening',
+      title: 'Kiểm tra khu vực nhà và hành lang trước 11h tối',
+      recurrence: 'daily',
+      timeHint: '23:00',
+      isCompleted: false,
+    },
+    // 4. Định kỳ (Hàng tuần / 2 tuần)
+    {
+      id: 'dc-elevator',
+      groupId: 'periodic',
+      title: 'Lau chùi thang máy',
+      recurrence: 'weekly',
+      timeHint: 'Hằng tuần',
+      isCompleted: false,
+    },
+    {
+      id: 'dc-rooftop',
+      groupId: 'periodic',
+      title: 'Vệ sinh sân thượng',
+      recurrence: 'biweekly',
+      timeHint: '2 tuần/lần',
+      isCompleted: false,
+    },
+    // 5. Giao thêm trong ngày (mẫu ban đầu)
+    {
+      id: 'dc-extra-sample-1',
+      groupId: 'extra_today',
+      title: 'Kiểm tra khóa vân tay và tay nắm cửa chính sảnh tầng 1',
+      recurrence: 'once',
+      roomOrArea: 'Sảnh tầng 1',
+      timeHint: '14:00',
+      note: 'Kiểm tra pin khóa và siết lại vít nếu bị rơ',
+      isCompleted: false,
+      createdAt: new Date().toISOString(),
+    },
+  ],
+};
 
