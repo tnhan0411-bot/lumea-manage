@@ -4,7 +4,9 @@ import { getFirestore, initializeFirestore, persistentLocalCache, persistentMult
 import firebaseConfig from '../../firebase-applet-config.json';
 import { 
   Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog, PaymentMethod,
-  DailyChecklistItem, DailyChecklistState, RoomCleaningTaskCheck, RoomCleaningStepKey, ROOM_CLEANING_STEPS,
+  MaintenanceDeviceBranch, MAINTENANCE_DEVICES,
+  DailyChecklistItem, DailyChecklistState, DailyChecklistGroupId, DailyChecklistGroupMeta,
+  RoomCleaningTaskCheck, RoomCleaningStepKey, RoomCleaningStepDef, ROOM_CLEANING_STEPS, isRoomCleaningStepDone,
   INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS, INITIAL_DAILY_CHECKLIST,
   calculateRentForMonth
 } from './utils';
@@ -31,6 +33,10 @@ interface AppState {
   cleaningSchedules: CleaningSchedule[];
   tasks: Task[];
   maintenanceLogs: MaintenanceLog[];
+  maintenanceDevices: MaintenanceDeviceBranch[];
+  uiTitles: Record<string, string>;
+  getUiTitle: (key: string, defaultValue: string) => string;
+  updateUiTitle: (key: string, title: string) => Promise<void>;
   isLoaded: boolean;
   appName: string;
   setAppName: (name: string) => void;
@@ -45,10 +51,10 @@ interface AppState {
   updateIssue: (id: string, status: Issue['status']) => void;
   editIssue: (id: string, updates: Partial<Issue>) => void;
   payInvoice: (id: string, paymentMethod?: PaymentMethod, paymentDate?: string) => Promise<void>;
-  addInvoice: (invoice: Invoice) => void;
-  updateRoom: (id: string, updates: Partial<Room>) => void;
-  addRoom: (room: Room) => void;
-  deleteRoom: (id: string) => void;
+  addInvoice: (invoice: Invoice) => Promise<void>;
+  updateRoom: (id: string, updates: Partial<Room>) => Promise<void>;
+  addRoom: (room: Room) => Promise<void>;
+  deleteRoom: (id: string) => Promise<void>;
   checkoutRoom: (id: string) => void;
   updateTenant: (id: string, updates: Partial<Tenant>) => void;
   addExpense: (expense: Expense) => void;
@@ -57,29 +63,49 @@ interface AppState {
   deleteTenant: (id: string) => void;
   updateExpense: (id: string, updates: Partial<Expense>) => void;
   deleteExpense: (id: string) => void;
+  deleteExpensesBatch: (ids: string[]) => Promise<void>;
   addContract: (contract: Contract) => void;
   deleteContract: (id: string) => void;
-  updateInvoice: (id: string, updates: Partial<Invoice>) => void;
-  deleteInvoice: (id: string) => void;
+  updateInvoice: (id: string, updates: Partial<Invoice>) => Promise<void>;
+  deleteInvoice: (id: string) => Promise<void>;
+  deleteInvoicesBatch: (ids: string[]) => Promise<void>;
   deleteIssue: (id: string) => void;
-  addElectricityRecord: (record: ElectricityRecord) => void;
-  updateElectricityRecord: (id: string, updates: Partial<ElectricityRecord>) => void;
-  deleteElectricityRecord: (id: string) => void;
-  payElectricity: (id: string, paymentMethod?: 'cash' | 'transfer', paymentDate?: string) => void;
+  addElectricityRecord: (record: ElectricityRecord) => Promise<void>;
+  updateElectricityRecord: (id: string, updates: Partial<ElectricityRecord>) => Promise<void>;
+  deleteElectricityRecord: (id: string) => Promise<void>;
+  deleteElectricityRecordsBatch: (ids: string[]) => Promise<void>;
+  payElectricity: (id: string, paymentMethod?: 'cash' | 'transfer', paymentDate?: string) => Promise<void>;
   addCleaningSchedule: (schedule: CleaningSchedule) => void;
   updateCleaningSchedule: (id: string, updates: Partial<CleaningSchedule>) => void;
   deleteCleaningSchedule: (id: string) => void;
   addTask: (task: Task) => void;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
+  deleteTasksBatch: (ids: string[]) => Promise<void>;
   addMaintenanceLog: (log: MaintenanceLog) => Promise<void>;
   updateMaintenanceLog: (id: string, updates: Partial<MaintenanceLog>) => Promise<void>;
   deleteMaintenanceLog: (id: string) => Promise<void>;
+  deleteMaintenanceLogsBatch: (ids: string[]) => Promise<void>;
+  addMaintenanceDevice: (device: MaintenanceDeviceBranch) => Promise<void>;
+  updateMaintenanceDevice: (id: string, updates: Partial<MaintenanceDeviceBranch>) => Promise<void>;
+  deleteMaintenanceDevice: (id: string) => Promise<void>;
   dailyChecklist: DailyChecklistState;
   toggleDailyChecklistItem: (id: string) => Promise<void>;
   updateDailyChecklistItem: (id: string, updates: Partial<DailyChecklistItem>) => Promise<void>;
   addDailyChecklistItem: (item: DailyChecklistItem) => Promise<void>;
   deleteDailyChecklistItem: (id: string) => Promise<void>;
+  deleteDailyChecklistItemsBatch: (ids: string[]) => Promise<void>;
+  updateDailyChecklistMeta: (updates: {
+    mainTitle?: string;
+    mainSubtitle?: string;
+    roomSectionTitle?: string;
+    roomSectionSubtitle?: string;
+    groupMeta?: Partial<Record<DailyChecklistGroupId, DailyChecklistGroupMeta>>;
+    roomSteps?: RoomCleaningStepDef[];
+  }) => Promise<void>;
+  addRoomCleaningStep: (step: RoomCleaningStepDef) => Promise<void>;
+  updateRoomCleaningStep: (key: string, updates: Partial<RoomCleaningStepDef>) => Promise<void>;
+  deleteRoomCleaningStep: (key: string) => Promise<void>;
   toggleRoomCleaningStep: (roomId: string, step: RoomCleaningStepKey) => Promise<void>;
   completeAllRoomCleaningSteps: (roomId: string) => Promise<void>;
   updateRoomCleaningNote: (roomId: string, note: string, hasIssue?: boolean) => Promise<void>;
@@ -104,9 +130,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cleaningSchedules, setCleaningSchedules] = useState<CleaningSchedule[]>(INITIAL_CLEANING_SCHEDULES);
   const [tasks, setTasks] = useState<Task[]>(INITIAL_TASKS);
   const [maintenanceLogs, setMaintenanceLogs] = useState<MaintenanceLog[]>(INITIAL_MAINTENANCE_LOGS);
+  const [maintenanceDevices, setMaintenanceDevices] = useState<MaintenanceDeviceBranch[]>(MAINTENANCE_DEVICES);
   const [dailyChecklist, setDailyChecklist] = useState<DailyChecklistState>(INITIAL_DAILY_CHECKLIST);
   const [appName, setAppNameState] = useState<string>('Căn Hộ Nam Cầu Trần Thị Lý');
   const [customMonths, setCustomMonths] = useState<Record<string, string>>({});
+  const [uiTitles, setUiTitles] = useState<Record<string, string>>({});
  
   // Persistence: Load from Firestore on mount
   useEffect(() => {
@@ -139,6 +167,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setMaintenanceLogs(INITIAL_MAINTENANCE_LOGS);
             setDoc(doc(db, 'state', 'global'), { maintenanceLogs: INITIAL_MAINTENANCE_LOGS }, { merge: true }).catch(err => console.error('Error seeding maintenanceLogs:', err));
           }
+          if (Array.isArray(data.maintenanceDevices) && data.maintenanceDevices.length > 0) {
+            setMaintenanceDevices(data.maintenanceDevices);
+          } else {
+            setMaintenanceDevices(MAINTENANCE_DEVICES);
+          }
           if (data.dailyChecklist && Array.isArray(data.dailyChecklist.items)) {
             setDailyChecklist(data.dailyChecklist);
           } else {
@@ -147,6 +180,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           if (data.appName) setAppNameState(data.appName);
           if (data.customMonths) setCustomMonths(data.customMonths);
+          if (data.uiTitles && typeof data.uiTitles === 'object') setUiTitles(data.uiTitles);
           if (data.issues) {
             setIssues(data.issues.map((i: any) => ({
               ...i,
@@ -284,6 +318,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('customMonths', updated);
   };
 
+  const getUiTitle = (key: string, defaultValue: string) => {
+    const v = uiTitles[key];
+    return typeof v === 'string' && v.trim() ? v : defaultValue;
+  };
+
+  const updateUiTitle = async (key: string, title: string) => {
+    const clean = title.trim();
+    const updated = { ...uiTitles };
+    if (clean) {
+      updated[key] = clean;
+    } else {
+      delete updated[key];
+    }
+    setUiTitles(updated);
+    await syncToDb('uiTitles', updated);
+  };
+
   const syncToDb = async (key: string, data: any) => {
     try {
       // Remove undefined values from objects within arrays to prevent Firestore errors
@@ -342,10 +393,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setInvoices(newItems);
     await syncToDb('invoices', newItems);
   };
+  const deleteInvoicesBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const newItems = invoices.filter(i => !idSet.has(i.id));
+    setInvoices(newItems);
+    await syncToDb('invoices', newItems);
+  };
 
   const updateRoom = async (id: string, updates: Partial<Room>) => {
     let wasRecurringSettingAddedOrChanged = false;
     let newRecurringConfig = updates.recurringCleaning;
+    const prevRoom = rooms.find(r => r.id === id);
 
     const newItems = rooms.map(r => {
       if (r.id === id) {
@@ -380,6 +438,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     setRooms(newItems);
     await syncToDb('rooms', newItems);
+
+    // Keep maintenance logs roomNumber synced if room number was renamed
+    if (updates.number && prevRoom && updates.number !== prevRoom.number) {
+      const hasMatchingLogs = maintenanceLogs.some(
+        m => m.roomId === id || m.roomNumber === prevRoom.number
+      );
+      if (hasMatchingLogs) {
+        const updatedLogs = maintenanceLogs.map(m =>
+          m.roomId === id || m.roomNumber === prevRoom.number
+            ? { ...m, roomId: id, roomNumber: updates.number! }
+            : m
+        );
+        setMaintenanceLogs(updatedLogs);
+        await syncToDb('maintenanceLogs', updatedLogs);
+      }
+    }
   };
 
   const addRoom = async (room: Room) => {
@@ -448,6 +522,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
   const deleteExpense = async (id: string) => {
     const newItems = expenses.filter(e => e.id !== id);
+    setExpenses(newItems);
+    await syncToDb('expenses', newItems);
+  };
+  const deleteExpensesBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const newItems = expenses.filter(e => !idSet.has(e.id));
     setExpenses(newItems);
     await syncToDb('expenses', newItems);
   };
@@ -548,6 +628,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setElectricityRecords(newItems);
     await syncToDb('electricityRecords', newItems);
   };
+  const deleteElectricityRecordsBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const newItems = electricityRecords.filter(e => !idSet.has(e.id));
+    setElectricityRecords(newItems);
+    await syncToDb('electricityRecords', newItems);
+  };
   const payElectricity = async (id: string, paymentMethod?: 'cash' | 'transfer', paymentDate?: string) => {
     const newItems = electricityRecords.map(e => e.id === id ? { 
       ...e, 
@@ -637,6 +723,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('tasks', newItems);
   };
 
+  const deleteTasksBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const newItems = tasks.filter(t => !idSet.has(t.id));
+    setTasks(newItems);
+    await syncToDb('tasks', newItems);
+  };
+
   const addMaintenanceLog = async (log: MaintenanceLog) => {
     const newItems = [log, ...maintenanceLogs];
     setMaintenanceLogs(newItems);
@@ -655,6 +748,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const newItems = maintenanceLogs.filter(m => m.id !== id);
     setMaintenanceLogs(newItems);
     await syncToDb('maintenanceLogs', newItems);
+  };
+
+  const deleteMaintenanceLogsBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const newItems = maintenanceLogs.filter(m => !idSet.has(m.id));
+    setMaintenanceLogs(newItems);
+    await syncToDb('maintenanceLogs', newItems);
+  };
+
+  const addMaintenanceDevice = async (device: MaintenanceDeviceBranch) => {
+    const newDevices = [...maintenanceDevices, device];
+    setMaintenanceDevices(newDevices);
+    await syncToDb('maintenanceDevices', newDevices);
+  };
+
+  const updateMaintenanceDevice = async (id: string, updates: Partial<MaintenanceDeviceBranch>) => {
+    const newDevices = maintenanceDevices.map(d => (d.id === id ? { ...d, ...updates } : d));
+    setMaintenanceDevices(newDevices);
+    await syncToDb('maintenanceDevices', newDevices);
+  };
+
+  const deleteMaintenanceDevice = async (id: string) => {
+    const newDevices = maintenanceDevices.filter(d => d.id !== id);
+    setMaintenanceDevices(newDevices);
+    await syncToDb('maintenanceDevices', newDevices);
   };
 
   const toggleDailyChecklistItem = async (id: string) => {
@@ -712,6 +830,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('dailyChecklist', nextState);
   };
 
+  const deleteDailyChecklistItemsBatch = async (ids: string[]) => {
+    const idSet = new Set(ids);
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      items: dailyChecklist.items.filter(item => !idSet.has(item.id)),
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const updateDailyChecklistMeta = async (updates: {
+    mainTitle?: string;
+    mainSubtitle?: string;
+    roomSectionTitle?: string;
+    roomSectionSubtitle?: string;
+    groupMeta?: Partial<Record<DailyChecklistGroupId, DailyChecklistGroupMeta>>;
+    roomSteps?: RoomCleaningStepDef[];
+  }) => {
+    const nextState: DailyChecklistState = {
+      ...dailyChecklist,
+      ...updates,
+      groupMeta: updates.groupMeta
+        ? { ...(dailyChecklist.groupMeta || {}), ...updates.groupMeta }
+        : dailyChecklist.groupMeta,
+    };
+    setDailyChecklist(nextState);
+    await syncToDb('dailyChecklist', nextState);
+  };
+
+  const activeRoomSteps: RoomCleaningStepDef[] =
+    dailyChecklist.roomSteps && dailyChecklist.roomSteps.length > 0
+      ? dailyChecklist.roomSteps
+      : ROOM_CLEANING_STEPS;
+
+  const addRoomCleaningStep = async (step: RoomCleaningStepDef) => {
+    const nextSteps = [...activeRoomSteps, step];
+    await updateDailyChecklistMeta({ roomSteps: nextSteps });
+  };
+
+  const updateRoomCleaningStep = async (key: string, updates: Partial<RoomCleaningStepDef>) => {
+    const nextSteps = activeRoomSteps.map(s => (s.key === key ? { ...s, ...updates } : s));
+    await updateDailyChecklistMeta({ roomSteps: nextSteps });
+  };
+
+  const deleteRoomCleaningStep = async (key: string) => {
+    const nextSteps = activeRoomSteps.filter(s => s.key !== key);
+    await updateDailyChecklistMeta({ roomSteps: nextSteps });
+  };
+
   const resetDailyChecklist = async (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => {
     const nowIso = new Date().toISOString();
     const todayStr = nowIso.split('T')[0];
@@ -755,6 +922,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
 
     const nextState: DailyChecklistState = {
+      ...dailyChecklist,
       activeDate: todayStr,
       lastResetAt: nowIso,
       items: nextItems,
@@ -782,11 +950,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       kitchenOther: false,
       ...(checks[roomId] || {}),
     };
+    const currentlyDone = isRoomCleaningStepDone(prev, step);
+    const nextDone = !currentlyDone;
+    const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(step);
     const updated: RoomCleaningTaskCheck = {
       ...prev,
-      [step]: !prev[step],
+      ...(isBuiltIn
+        ? { [step]: nextDone }
+        : { customSteps: { ...(prev.customSteps || {}), [step]: nextDone } }),
     };
-    const allDone = ROOM_CLEANING_STEPS.every(s => Boolean(updated[s.key]));
+    const allDone = activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(updated, s.key));
     updated.completedAt = allDone ? nowIso : undefined;
     updated.completedBy = allDone ? user?.name || 'Kỹ thuật viên' : undefined;
 
@@ -805,8 +978,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const nowIso = new Date().toISOString();
     const checks = dailyChecklist.roomCleaningChecks || {};
     const prev = checks[roomId];
-    const currentlyAllDone = ROOM_CLEANING_STEPS.every(s => Boolean(prev?.[s.key]));
+    const currentlyAllDone =
+      activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(prev, s.key));
     const nextDone = !currentlyAllDone;
+    const nextCustomSteps = { ...(prev?.customSteps || {}) };
+    activeRoomSteps.forEach(s => {
+      const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(s.key);
+      if (!isBuiltIn) {
+        nextCustomSteps[s.key] = nextDone;
+      }
+    });
     const updated: RoomCleaningTaskCheck = {
       ...prev,
       acFilter: nextDone,
@@ -817,6 +998,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       kitchenMicrowave: nextDone,
       kitchenHood: nextDone,
       kitchenOther: nextDone,
+      customSteps: nextCustomSteps,
       completedAt: nextDone ? nowIso : undefined,
       completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
     };
@@ -903,6 +1085,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAppName,
       customMonths,
       updateCustomMonth,
+      uiTitles,
+      getUiTitle,
+      updateUiTitle,
       login,
       logout,
       addUser,
@@ -924,14 +1109,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addExpense,
       updateExpense,
       deleteExpense,
+      deleteExpensesBatch,
       addContract,
       updateContract,
       deleteContract,
       updateInvoice,
       deleteInvoice,
+      deleteInvoicesBatch,
       addElectricityRecord,
       updateElectricityRecord,
       deleteElectricityRecord,
+      deleteElectricityRecordsBatch,
       payElectricity,
       addCleaningSchedule,
       updateCleaningSchedule,
@@ -940,15 +1128,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addTask,
       updateTask,
       deleteTask,
+      deleteTasksBatch,
       maintenanceLogs,
       addMaintenanceLog,
       updateMaintenanceLog,
       deleteMaintenanceLog,
+      deleteMaintenanceLogsBatch,
+      maintenanceDevices,
+      addMaintenanceDevice,
+      updateMaintenanceDevice,
+      deleteMaintenanceDevice,
       dailyChecklist,
       toggleDailyChecklistItem,
       updateDailyChecklistItem,
       addDailyChecklistItem,
       deleteDailyChecklistItem,
+      deleteDailyChecklistItemsBatch,
+      updateDailyChecklistMeta,
+      addRoomCleaningStep,
+      updateRoomCleaningStep,
+      deleteRoomCleaningStep,
       toggleRoomCleaningStep,
       completeAllRoomCleaningSteps,
       updateRoomCleaningNote,

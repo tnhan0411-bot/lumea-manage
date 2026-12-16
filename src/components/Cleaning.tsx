@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
-import { Card, CardHeader, CardContent, Badge, Button } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl } from './ui';
 import { CheckCircle, Clock, Calendar, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { CleaningSchedule } from '../lib/utils';
 
 export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void } = {}) {
-  const { role, rooms, cleaningSchedules, addCleaningSchedule, updateCleaningSchedule, updateRoom } = useAppContext();
+  const { role, rooms, cleaningSchedules, addCleaningSchedule, updateCleaningSchedule, deleteCleaningSchedule, updateRoom, getUiTitle, updateUiTitle } = useAppContext();
   const [showForm, setShowForm] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
@@ -60,8 +60,20 @@ export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-[#f8fafc]">Danh sách Công việc Dọn phòng</h1>
-            <p className="text-[#94a3b8] text-sm">Danh sách các phòng cần được dọn dẹp, sắp xếp theo thời gian ưu tiên.</p>
+            <h1 className="text-2xl font-bold text-[#f8fafc]">
+              <EditableText
+                value={getUiTitle('cleaning.techTitle', 'Danh sách Công việc Dọn phòng')}
+                canEdit={role === 'landlord' || role === 'technician'}
+                onSave={val => updateUiTitle('cleaning.techTitle', val)}
+              />
+            </h1>
+            <div className="text-[#94a3b8] text-sm">
+              <EditableText
+                value={getUiTitle('cleaning.techSubtitle', 'Danh sách các phòng cần được dọn dẹp, sắp xếp theo thời gian ưu tiên.')}
+                canEdit={role === 'landlord' || role === 'technician'}
+                onSave={val => updateUiTitle('cleaning.techSubtitle', val)}
+              />
+            </div>
           </div>
           {onNavigate && (
             <Button onClick={() => onNavigate('tasks')} className="min-h-[42px] whitespace-nowrap shrink-0">
@@ -151,8 +163,20 @@ export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#f8fafc]">Quản lý Lịch Vệ sinh</h1>
-          <p className="text-[#94a3b8] text-sm">Giao diện phân bổ và theo dõi lịch dọn phòng hàng tuần theo thời gian thực.</p>
+          <h1 className="text-2xl font-bold text-[#f8fafc]">
+            <EditableText
+              value={getUiTitle('cleaning.title', 'Quản lý Lịch Vệ sinh')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('cleaning.title', val)}
+            />
+          </h1>
+          <div className="text-[#94a3b8] text-sm">
+            <EditableText
+              value={getUiTitle('cleaning.subtitle', 'Giao diện phân bổ và theo dõi lịch dọn phòng hàng tuần theo thời gian thực.')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('cleaning.subtitle', val)}
+            />
+          </div>
         </div>
         {onNavigate && (
           <Button variant="outline" onClick={() => onNavigate('tasks')} className="border-white/15 text-[#f8fafc] whitespace-nowrap shrink-0">
@@ -226,7 +250,13 @@ export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void
                     <CardContent className="p-4 flex flex-col h-full">
                        <div className="flex justify-between items-start mb-4">
                          <div className="flex items-center gap-2">
-                           <span className="text-2xl font-bold text-[#f8fafc]">{room.number}</span>
+                           <span className="text-2xl font-bold text-[#f8fafc]">
+                             <EditableText
+                               value={room.number}
+                               canEdit={role === 'landlord'}
+                               onSave={val => updateRoom(room.id, { number: val })}
+                             />
+                           </span>
                          </div>
                          <Badge 
                            variant={
@@ -239,11 +269,20 @@ export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void
                        </div>
                        
                        <div className="flex-1 mt-2 bg-[#0f172a] p-3 rounded-lg border border-[#334155] space-y-2">
-                          <div className="text-xs text-[#94a3b8] font-medium uppercase tracking-wider flex justify-between">
-                            Lịch dự kiến
-                            {room.recurringCleaning && (
-                               <span className="text-[10px] text-[#22c55e]">Định kỳ</span>
-                            )}
+                          <div className="text-xs text-[#94a3b8] font-medium uppercase tracking-wider flex justify-between items-center">
+                            <span>Lịch dự kiến</span>
+                            <div className="flex items-center gap-2">
+                              {room.recurringCleaning && (
+                                 <span className="text-[10px] text-[#22c55e]">Định kỳ</span>
+                              )}
+                              {pendingTask && role === 'landlord' && (
+                                <InlineDeleteControl
+                                  size="xs"
+                                  title="Xóa lịch dọn thủ công"
+                                  onConfirm={() => deleteCleaningSchedule(pendingTask.id)}
+                                />
+                              )}
+                            </div>
                           </div>
                           {pendingTask ? (
                              <div className="flex items-center gap-2 text-[#f8fafc]">

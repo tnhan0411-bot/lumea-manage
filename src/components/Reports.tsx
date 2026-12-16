@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Button } from './ui';
+import { Card, CardContent, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import {
   BarChart,
   Bar,
@@ -32,6 +32,7 @@ import {
   Check,
   Edit2,
   ArrowUpDown,
+  Plus,
 } from 'lucide-react';
 import {
   cn,
@@ -65,6 +66,22 @@ function formatMonthLabel(ym: string): string {
   return `Tháng ${parseInt(m, 10)}/${y}`;
 }
 
+interface InvoiceModalFormState {
+  month: string;
+  roomSourceMode: 'room' | 'custom';
+  roomId: string;
+  customRoomLabel: string;
+  customTenantName: string;
+  rent: string;
+  water: string;
+  other: string;
+  otherDesc: string;
+  status: Invoice['status'];
+  paymentMethod: PaymentMethod;
+  paymentDate: string;
+  dueDate: string;
+}
+
 export function Reports() {
   const {
     role,
@@ -72,12 +89,19 @@ export function Reports() {
     expenses,
     issues,
     maintenanceLogs,
+    maintenanceDevices,
     rooms,
     tenants,
     payInvoice,
+    addInvoice,
     updateInvoice,
+    deleteInvoice,
+    deleteInvoicesBatch,
+    getUiTitle,
+    updateUiTitle,
   } = useAppContext();
 
+  const isLandlord = role === 'landlord';
   const [activeTab, setActiveTab] = useState<'revenue' | 'operations'>('revenue');
 
   // Determine available months & smart default month (latest month with invoices)
@@ -110,11 +134,35 @@ export function Reports() {
   const [sortField, setSortField] = useState<SortField>('room');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
 
-  // Quick inline payment/edit state (for sync testing & rapid reconciliation)
+  // Quick inline payment/edit state
   const [quickPayId, setQuickPayId] = useState<string | null>(null);
   const [quickPayMethod, setQuickPayMethod] = useState<PaymentMethod>('transfer');
   const [quickPayDate, setQuickPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [isUpdatingInv, setIsUpdatingInv] = useState<boolean>(false);
+
+  // Full Create/Edit Revenue Record Modal state
+  const [isInvModalOpen, setIsInvModalOpen] = useState(false);
+  const [editingInvId, setEditingInvId] = useState<string | null>(null);
+  const [invModalError, setInvModalError] = useState('');
+  const [isSavingModal, setIsSavingModal] = useState(false);
+  const [invForm, setInvForm] = useState<InvoiceModalFormState>({
+    month: latestInvoiceMonth,
+    roomSourceMode: 'room',
+    roomId: rooms[0]?.id || '',
+    customRoomLabel: '',
+    customTenantName: '',
+    rent: '0',
+    water: '0',
+    other: '0',
+    otherDesc: '',
+    status: 'paid',
+    paymentMethod: 'transfer',
+    paymentDate: new Date().toISOString().split('T')[0],
+    dueDate: '',
+  });
+
+  // Multi-select batch delete
+  const [selectedInvIds, setSelectedInvIds] = useState<string[]>([]);
 
   // Export status feedback
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
@@ -137,9 +185,12 @@ export function Reports() {
       const roomNumber = room?.number || '';
       const roomLabel = room
         ? `Phòng ${room.number}`
-        : inv.otherDesc || (inv.roomId === 'q1-transfer' ? 'Doanh thu chuyển tiếp Q1' : inv.roomId);
+        : inv.roomId === 'q1-transfer'
+          ? 'Doanh thu chuyển tiếp Q1'
+          : inv.roomId || inv.otherDesc || 'Nguồn khác';
 
       const tenantName =
+        inv.customTenantName?.trim() ||
         tenant?.name ||
         (inv.roomId === 'q1-transfer' ? 'Doanh thu chuyển giao Q1' : room ? 'Chưa gán khách' : 'Khách vãng lai');
 
@@ -160,6 +211,7 @@ export function Reports() {
         roomNumber,
         roomLabel,
         tenantName: tenantName.trim(),
+        note: inv.otherDesc || '',
         rent,
         water,
         other,
@@ -220,7 +272,7 @@ export function Reports() {
 
       if (q) {
         const haystack = normalizeVi(
-          `${item.roomNumber} ${item.roomLabel} ${item.tenantName} ${getPaymentMethodLabel(item.paymentMethod)} ${formatDate(item.paymentDate)}`
+          `${item.roomNumber} ${item.roomLabel} ${item.tenantName} ${item.note} ${getPaymentMethodLabel(item.paymentMethod)} ${formatDate(item.paymentDate)}`
         );
         if (!haystack.includes(q)) return false;
       }
@@ -390,6 +442,134 @@ export function Reports() {
       setQuickPayId(null);
     } finally {
       setIsUpdatingInv(false);
+    }
+  };
+
+  // Full Create / Edit Invoice Modal Handlers
+  const openAddInvoiceModal = () => {
+    const defaultMonth =
+      periodMode === 'month' && selectedMonthNum !== 'all'
+        ? `${selectedYear}-${selectedMonthNum}`
+        : latestInvoiceMonth;
+    const defaultRoom = rooms[0];
+    const defaultTenant = defaultRoom ? tenants.find(t => t.roomId === defaultRoom.id) : undefined;
+    setEditingInvId(null);
+    setInvModalError('');
+    setInvForm({
+      month: defaultMonth,
+      roomSourceMode: defaultRoom ? 'room' : 'custom',
+      roomId: defaultRoom?.id || '',
+      customRoomLabel: '',
+      customTenantName: defaultTenant?.name || '',
+      rent: defaultRoom ? String(defaultRoom.price) : '0',
+      water: '0',
+      other: '0',
+      otherDesc: '',
+      status: 'paid',
+      paymentMethod: 'transfer',
+      paymentDate: new Date().toISOString().split('T')[0],
+      dueDate: '',
+    });
+    setIsInvModalOpen(true);
+  };
+
+  const openEditInvoiceModal = (row: (typeof enrichedInvoices)[number]) => {
+    const matchedRoom = rooms.find(r => r.id === row.roomId);
+    setEditingInvId(row.id);
+    setInvModalError('');
+    setInvForm({
+      month: row.month || latestInvoiceMonth,
+      roomSourceMode: matchedRoom ? 'room' : 'custom',
+      roomId: matchedRoom ? matchedRoom.id : '',
+      customRoomLabel: matchedRoom ? '' : row.roomLabel,
+      customTenantName: row.tenantName,
+      rent: String(row.rent),
+      water: String(row.water),
+      other: String(row.other),
+      otherDesc: row.note,
+      status: row.status,
+      paymentMethod: row.paymentMethod || 'transfer',
+      paymentDate: row.paymentDate || new Date().toISOString().split('T')[0],
+      dueDate: row.dueDate || '',
+    });
+    setIsInvModalOpen(true);
+  };
+
+  const handleSaveInvoiceModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!invForm.month) {
+      setInvModalError('Vui lòng chọn kỳ hóa đơn.');
+      return;
+    }
+    if (invForm.roomSourceMode === 'room' && !invForm.roomId) {
+      setInvModalError('Vui lòng chọn phòng.');
+      return;
+    }
+    if (invForm.roomSourceMode === 'custom' && !invForm.customRoomLabel.trim()) {
+      setInvModalError('Vui lòng nhập tên phòng hoặc nguồn thu.');
+      return;
+    }
+
+    const rentNum = Math.max(0, Number(invForm.rent) || 0);
+    const waterNum = Math.max(0, Number(invForm.water) || 0);
+    const otherNum = Math.max(0, Number(invForm.other) || 0);
+    const totalNum = rentNum + waterNum + otherNum;
+
+    const finalRoomId =
+      invForm.roomSourceMode === 'room' ? invForm.roomId : invForm.customRoomLabel.trim();
+    const matchedTenant =
+      invForm.roomSourceMode === 'room'
+        ? tenants.find(t => t.roomId === finalRoomId)
+        : undefined;
+
+    setIsSavingModal(true);
+    setInvModalError('');
+    try {
+      const payload: Partial<Invoice> = {
+        month: invForm.month,
+        roomId: finalRoomId,
+        tenantId: matchedTenant?.id || 'unknown',
+        customTenantName: invForm.customTenantName.trim() || undefined,
+        rent: rentNum,
+        water: waterNum,
+        other: otherNum,
+        otherDesc: invForm.otherDesc.trim() || undefined,
+        total: totalNum,
+        status: invForm.status,
+        paymentMethod: invForm.status === 'paid' ? invForm.paymentMethod : undefined,
+        paymentDate: invForm.status === 'paid' ? invForm.paymentDate || new Date().toISOString().split('T')[0] : undefined,
+        dueDate: invForm.dueDate || `${invForm.month}-05`,
+      };
+
+      if (editingInvId) {
+        await updateInvoice(editingInvId, payload);
+        showFeedback('Đã cập nhật bản ghi doanh thu.');
+      } else {
+        const newInv: Invoice = {
+          id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          roomId: finalRoomId,
+          tenantId: matchedTenant?.id || 'unknown',
+          customTenantName: invForm.customTenantName.trim() || undefined,
+          month: invForm.month,
+          rent: rentNum,
+          water: waterNum,
+          other: otherNum,
+          otherDesc: invForm.otherDesc.trim() || undefined,
+          total: totalNum,
+          status: invForm.status,
+          dueDate: invForm.dueDate || `${invForm.month}-05`,
+          issueDate: new Date().toISOString().split('T')[0],
+          paymentMethod: invForm.status === 'paid' ? invForm.paymentMethod : undefined,
+          paymentDate: invForm.status === 'paid' ? invForm.paymentDate || new Date().toISOString().split('T')[0] : undefined,
+        };
+        await addInvoice(newInv);
+        showFeedback('Đã thêm bản ghi hóa đơn doanh thu mới.');
+      }
+      setIsInvModalOpen(false);
+    } catch (err: any) {
+      setInvModalError(err?.message || 'Không thể lưu bản ghi. Vui lòng thử lại.');
+    } finally {
+      setIsSavingModal(false);
     }
   };
 
@@ -694,12 +874,25 @@ export function Reports() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
         <div>
           <h1 className="text-2xl font-bold text-[#f8fafc] flex items-center gap-2.5 tracking-tight">
-            <FileBarChart className="text-[#38bdf8]" size={24} />
-            Báo cáo Doanh thu
+            <FileBarChart className="text-[#38bdf8] shrink-0" size={24} />
+            <EditableText
+              value={getUiTitle('reports.title', 'Báo cáo Doanh thu')}
+              onSave={val => updateUiTitle('reports.title', val)}
+              canEdit={isLandlord}
+              editTooltip="Đổi tiêu đề Báo cáo Doanh thu"
+            />
           </h1>
-          <p className="text-sm text-[#94a3b8] mt-1">
-            Tổng hợp trực tiếp từ danh sách hóa đơn hàng tháng · Tự động đồng bộ theo thời gian thực
-          </p>
+          <div className="text-sm text-[#94a3b8] mt-1">
+            <EditableText
+              value={getUiTitle(
+                'reports.subtitle',
+                'Tổng hợp trực tiếp từ danh sách hóa đơn hàng tháng · Tự động đồng bộ theo thời gian thực'
+              )}
+              onSave={val => updateUiTitle('reports.subtitle', val)}
+              canEdit={isLandlord}
+              editTooltip="Chỉnh sửa mô tả"
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -732,7 +925,18 @@ export function Reports() {
           </div>
 
           {activeTab === 'revenue' && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {isLandlord && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={openAddInvoiceModal}
+                  className="gap-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <Plus size={14} />
+                  Thêm hóa đơn
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -1057,8 +1261,14 @@ export function Reports() {
           <div className="bg-[#1e293b]/80 border border-white/10 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-[#f8fafc]">
-                  Bảng kê Doanh thu Chi tiết — {periodLabel}
+                <h2 className="text-base font-bold text-[#f8fafc] flex items-center gap-2 flex-wrap">
+                  <EditableText
+                    value={getUiTitle('reports.tableTitle', 'Bảng kê Doanh thu Chi tiết')}
+                    onSave={val => updateUiTitle('reports.tableTitle', val)}
+                    canEdit={isLandlord}
+                    editTooltip="Đổi tiêu đề bảng kê"
+                  />
+                  <span className="text-[#94a3b8] font-normal">— {periodLabel}</span>
                 </h2>
                 <p className="text-xs text-[#94a3b8] mt-0.5">
                   Hiển thị {filteredRows.length} hóa đơn khớp điều kiện lọc · Số liệu đồng bộ từ Hóa đơn hàng tháng
@@ -1092,10 +1302,44 @@ export function Reports() {
               </div>
             </div>
 
+            {isLandlord && selectedInvIds.length > 0 && (
+              <div className="px-4 pt-3">
+                <BatchActionBar
+                  selectedCount={selectedInvIds.length}
+                  totalCount={filteredRows.length}
+                  onSelectAll={() => setSelectedInvIds(filteredRows.map(r => r.id))}
+                  onClearSelection={() => setSelectedInvIds([])}
+                  onDeleteSelected={async () => {
+                    const count = selectedInvIds.length;
+                    await deleteInvoicesBatch(selectedInvIds);
+                    setSelectedInvIds([]);
+                    showFeedback(`Đã xóa ${count} hóa đơn đã chọn.`);
+                  }}
+                  itemLabel="hóa đơn"
+                />
+              </div>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead className="bg-[#0f172a]/80 text-[#94a3b8] text-xs border-b border-white/10">
                   <tr>
+                    {isLandlord && (
+                      <th className="px-3 py-3 text-center w-10">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredRows.length > 0 &&
+                            filteredRows.every(r => selectedInvIds.includes(r.id))
+                          }
+                          onChange={e =>
+                            setSelectedInvIds(e.target.checked ? filteredRows.map(r => r.id) : [])
+                          }
+                          aria-label="Chọn tất cả hóa đơn"
+                          className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="px-4 py-3 font-semibold text-center w-12">STT</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Kỳ HĐ</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Số phòng</th>
@@ -1105,8 +1349,16 @@ export function Reports() {
                     <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Tổng hóa đơn</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Hình thức thu</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Ngày thu tiền</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">
+                      <EditableText
+                        value={getUiTitle('reports.noteColumn', 'Ghi chú')}
+                        onSave={val => updateUiTitle('reports.noteColumn', val)}
+                        canEdit={isLandlord}
+                        editTooltip="Đổi tên cột ghi chú"
+                      />
+                    </th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Trạng thái</th>
-                    {role === 'landlord' && (
+                    {isLandlord && (
                       <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Thao tác</th>
                     )}
                   </tr>
@@ -1115,7 +1367,7 @@ export function Reports() {
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={role === 'landlord' ? 11 : 10}
+                        colSpan={isLandlord ? 13 : 11}
                         className="px-6 py-12 text-center text-[#94a3b8]"
                       >
                         Không tìm thấy hóa đơn nào phù hợp với bộ lọc trong {periodLabel}.
@@ -1126,12 +1378,33 @@ export function Reports() {
                       const isEditingThis = quickPayId === row.id;
                       const isPaid = row.status === 'paid';
                       const isOverdue = row.status === 'overdue';
+                      const isChecked = selectedInvIds.includes(row.id);
 
                       return (
                         <tr
                           key={row.id}
-                          className="hover:bg-white/[0.03] transition-colors"
+                          className={cn(
+                            'transition-colors',
+                            isChecked ? 'bg-[#38bdf8]/5' : 'hover:bg-white/[0.03]'
+                          )}
                         >
+                          {isLandlord && (
+                            <td className="px-3 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() =>
+                                  setSelectedInvIds(prev =>
+                                    prev.includes(row.id)
+                                      ? prev.filter(id => id !== row.id)
+                                      : [...prev, row.id]
+                                  )
+                                }
+                                aria-label={`Chọn ${row.roomLabel}`}
+                                className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                              />
+                            </td>
+                          )}
                           <td className="px-4 py-3 text-center text-xs text-[#64748b] tabular-nums">
                             {index + 1}
                           </td>
@@ -1202,6 +1475,9 @@ export function Reports() {
                               </span>
                             )}
                           </td>
+                          <td className="px-4 py-3 text-xs text-[#94a3b8] max-w-[180px] truncate" title={row.note}>
+                            {row.note || '-'}
+                          </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             {isPaid ? (
                               <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
@@ -1220,7 +1496,7 @@ export function Reports() {
                               </span>
                             )}
                           </td>
-                          {role === 'landlord' && (
+                          {isLandlord && (
                             <td className="px-4 py-3 text-right whitespace-nowrap">
                               {isEditingThis ? (
                                 <div className="inline-flex items-center gap-1.5">
@@ -1242,24 +1518,35 @@ export function Reports() {
                                     <X size={14} />
                                   </button>
                                 </div>
-                              ) : isPaid ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenQuickPay(row)}
-                                  className="inline-flex items-center gap-1 text-xs text-[#94a3b8] hover:text-[#38bdf8] cursor-pointer"
-                                  title="Chỉnh sửa hình thức / ngày thu"
-                                >
-                                  <Edit2 size={13} />
-                                  Sửa thu
-                                </button>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenQuickPay(row)}
-                                  className="px-2.5 py-1 rounded-md bg-[#38bdf8]/15 border border-[#38bdf8]/30 text-xs font-medium text-[#38bdf8] hover:bg-[#38bdf8]/25 cursor-pointer"
-                                >
-                                  Thu tiền
-                                </button>
+                                <div className="inline-flex items-center gap-1.5">
+                                  {!isPaid && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenQuickPay(row)}
+                                      className="px-2 py-1 rounded-md bg-[#38bdf8]/15 border border-[#38bdf8]/30 text-xs font-medium text-[#38bdf8] hover:bg-[#38bdf8]/25 cursor-pointer"
+                                    >
+                                      Thu tiền
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditInvoiceModal(row)}
+                                    className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#38bdf8] hover:bg-[#38bdf8]/10 transition-colors cursor-pointer"
+                                    title="Chỉnh sửa hóa đơn"
+                                  >
+                                    <Edit2 size={14} />
+                                  </button>
+                                  <InlineDeleteControl
+                                    onConfirm={async () => {
+                                      await deleteInvoice(row.id);
+                                      setSelectedInvIds(prev => prev.filter(id => id !== row.id));
+                                      showFeedback(`Đã xóa hóa đơn ${row.roomLabel}.`);
+                                    }}
+                                    title={`Xóa hóa đơn ${row.roomLabel}`}
+                                    size="xs"
+                                  />
+                                </div>
                               )}
                             </td>
                           )}
@@ -1271,7 +1558,7 @@ export function Reports() {
                 {filteredRows.length > 0 && (
                   <tfoot className="bg-[#0f172a]/90 border-t-2 border-white/15 text-sm font-bold">
                     <tr>
-                      <td colSpan={4} className="px-4 py-3.5 text-[#f8fafc]">
+                      <td colSpan={isLandlord ? 5 : 4} className="px-4 py-3.5 text-[#f8fafc]">
                         TỔNG CỘNG ({filteredRows.length} hóa đơn)
                       </td>
                       <td className="px-4 py-3.5 text-right text-[#f8fafc] tabular-nums whitespace-nowrap">
@@ -1284,7 +1571,7 @@ export function Reports() {
                         {formatVND(tableTotals.sumTotal)}
                       </td>
                       <td
-                        colSpan={role === 'landlord' ? 4 : 3}
+                        colSpan={isLandlord ? 5 : 4}
                         className="px-4 py-3.5 text-xs font-medium text-[#94a3b8] tabular-nums"
                       >
                         Đã thu:{' '}
@@ -1425,7 +1712,12 @@ export function Reports() {
             <div className="px-6 py-4 border-b border-white/10 bg-[#0f172a]/50 flex justify-between items-center">
               <h3 className="font-bold text-[#f8fafc] flex items-center gap-2 text-sm">
                 <Wrench size={16} className="text-[#38bdf8]" />
-                Nhật ký Bảo trì Thiết bị theo Phòng
+                <EditableText
+                  value={getUiTitle('reports.opsTitle', 'Nhật ký Bảo trì Thiết bị theo Phòng')}
+                  onSave={val => updateUiTitle('reports.opsTitle', val)}
+                  canEdit={isLandlord}
+                  editTooltip="Đổi tiêu đề nhật ký bảo trì"
+                />
               </h3>
               <span className="text-xs text-[#94a3b8] tabular-nums">{maintenanceLogs.length} bản ghi</span>
             </div>
@@ -1449,7 +1741,7 @@ export function Reports() {
                           {formatDate(m.performedDate)}
                         </td>
                         <td className="px-5 py-3 font-medium text-[#f8fafc]">Phòng {m.roomNumber}</td>
-                        <td className="px-5 py-3 text-[#38bdf8]">{getDeviceLabel(m.deviceCategory)}</td>
+                        <td className="px-5 py-3 text-[#38bdf8]">{getDeviceLabel(m.deviceCategory, maintenanceDevices)}</td>
                         <td className="px-5 py-3 text-[#cbd5e1] max-w-md truncate" title={m.description}>
                           {m.description}
                         </td>
@@ -1558,6 +1850,244 @@ export function Reports() {
                 </div>
               </CardContent>
             </Card>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD / EDIT REVENUE INVOICE RECORD */}
+      {isInvModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-[#0f172a] border border-white/15 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-[#1e293b]/70">
+              <div>
+                <h2 className="text-lg font-bold text-[#f8fafc]">
+                  {editingInvId ? 'Chỉnh sửa hóa đơn / doanh thu' : 'Thêm hóa đơn / doanh thu mới'}
+                </h2>
+                <p className="text-xs text-[#94a3b8] mt-0.5">
+                  Số liệu sẽ tự động cập nhật bảng kê, KPI tổng hợp và biểu đồ doanh thu
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsInvModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#f8fafc] hover:bg-white/10 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveInvoiceModal} className="p-6 space-y-4 overflow-y-auto">
+              {invModalError && (
+                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  {invModalError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Kỳ hóa đơn *</label>
+                  <input
+                    type="month"
+                    required
+                    value={invForm.month}
+                    onChange={e => setInvForm(prev => ({ ...prev, month: e.target.value }))}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Nguồn phòng / Khoản thu *</label>
+                  <select
+                    value={invForm.roomSourceMode === 'custom' ? '__custom__' : invForm.roomId}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setInvForm(prev => ({ ...prev, roomSourceMode: 'custom' }));
+                      } else {
+                        const r = rooms.find(rm => rm.id === val);
+                        const t = tenants.find(tn => tn.roomId === val);
+                        setInvForm(prev => ({
+                          ...prev,
+                          roomSourceMode: 'room',
+                          roomId: val,
+                          customTenantName: prev.customTenantName || t?.name || '',
+                          rent: !editingInvId && r ? String(r.price) : prev.rent,
+                        }));
+                      }
+                    }}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                  >
+                    {rooms.map(r => (
+                      <option key={r.id} value={r.id}>
+                        Phòng {r.number}
+                      </option>
+                    ))}
+                    <option value="__custom__">Nguồn khác / Nhập tự do</option>
+                  </select>
+                </div>
+              </div>
+
+              {invForm.roomSourceMode === 'custom' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
+                    Tên phòng / Nguồn doanh thu *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={invForm.customRoomLabel}
+                    onChange={e => setInvForm(prev => ({ ...prev, customRoomLabel: e.target.value }))}
+                    placeholder="VD: Phòng 501 hoặc Thu dịch vụ giữ xe..."
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Tên người thuê / Khách hàng</label>
+                <input
+                  type="text"
+                  value={invForm.customTenantName}
+                  onChange={e => setInvForm(prev => ({ ...prev, customTenantName: e.target.value }))}
+                  placeholder="VD: Nguyễn Văn A"
+                  className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Số tiền thuê (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10000"
+                    value={invForm.rent}
+                    onChange={e => setInvForm(prev => ({ ...prev, rent: e.target.value }))}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Tiền nước / DV (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10000"
+                    value={invForm.water}
+                    onChange={e => setInvForm(prev => ({ ...prev, water: e.target.value }))}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Phụ thu khác (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10000"
+                    value={invForm.other}
+                    onChange={e => setInvForm(prev => ({ ...prev, other: e.target.value }))}
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[#1e293b]/80 border border-white/10 px-4 py-2.5 flex items-center justify-between text-sm">
+                <span className="text-[#94a3b8]">Tổng hóa đơn tự tính:</span>
+                <strong className="text-emerald-400 text-base tabular-nums">
+                  {formatVND(
+                    (Number(invForm.rent) || 0) +
+                      (Number(invForm.water) || 0) +
+                      (Number(invForm.other) || 0)
+                  )}
+                </strong>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Trạng thái</label>
+                  <select
+                    value={invForm.status}
+                    onChange={e =>
+                      setInvForm(prev => ({ ...prev, status: e.target.value as Invoice['status'] }))
+                    }
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                  >
+                    <option value="paid">Đã thu</option>
+                    <option value="pending">Chờ thu</option>
+                    <option value="overdue">Quá hạn</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Hình thức thu</label>
+                  <select
+                    value={invForm.paymentMethod}
+                    disabled={invForm.status !== 'paid'}
+                    onChange={e =>
+                      setInvForm(prev => ({ ...prev, paymentMethod: e.target.value as PaymentMethod }))
+                    }
+                    className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] disabled:opacity-50"
+                  >
+                    <option value="transfer">Chuyển khoản</option>
+                    <option value="cash">Tiền mặt</option>
+                    <option value="ewallet">Ví điện tử / QR</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
+                    {invForm.status === 'paid' ? 'Ngày thu tiền' : 'Hạn thanh toán'}
+                  </label>
+                  {invForm.status === 'paid' ? (
+                    <input
+                      type="date"
+                      value={invForm.paymentDate}
+                      onChange={e => setInvForm(prev => ({ ...prev, paymentDate: e.target.value }))}
+                      className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                    />
+                  ) : (
+                    <input
+                      type="date"
+                      value={invForm.dueDate}
+                      onChange={e => setInvForm(prev => ({ ...prev, dueDate: e.target.value }))}
+                      className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Ghi chú</label>
+                <input
+                  type="text"
+                  value={invForm.otherDesc}
+                  onChange={e => setInvForm(prev => ({ ...prev, otherDesc: e.target.value }))}
+                  placeholder="Ví dụ: Đã bao gồm phí dọn phòng, thu đợt 1..."
+                  className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-white/10">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setIsInvModalOpen(false)}
+                  className="cursor-pointer"
+                >
+                  Hủy
+                </Button>
+                <Button type="submit" disabled={isSavingModal} className="cursor-pointer">
+                  {isSavingModal
+                    ? 'Đang lưu...'
+                    : editingInvId
+                      ? 'Cập nhật hóa đơn'
+                      : 'Lưu hóa đơn'}
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

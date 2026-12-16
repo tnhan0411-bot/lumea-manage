@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
-import { Card, CardHeader, CardContent, Badge, Button } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import { Receipt, Calendar, Clock, Trash2, Edit2, RefreshCw, Plus, X } from 'lucide-react';
-import { PaymentMethod, getPaymentMethodLabel } from '../lib/utils';
+import { PaymentMethod, getPaymentMethodLabel, cn } from '../lib/utils';
 
 export function Billing() {
-  const { role, invoices, rooms, tenants, payInvoice, addInvoice, expenses, checkMonthlyBilling, updateInvoice, updateRoom, deleteInvoice } = useAppContext();
+  const { role, invoices, rooms, tenants, payInvoice, addInvoice, expenses, checkMonthlyBilling, updateInvoice, updateRoom, deleteInvoice, deleteInvoicesBatch, getUiTitle, updateUiTitle } = useAppContext();
   const [activeTab, setActiveTab] = useState<'pending' | 'history' | 'calculator'>('pending');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [feedbackBanner, setFeedbackBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [confirmPayId, setConfirmPayId] = useState<string | null>(null);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<Set<string>>(new Set());
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newInvRoomId, setNewInvRoomId] = useState(rooms[0]?.id || '');
   const [newInvMonth, setNewInvMonth] = useState('2026-11');
@@ -58,9 +61,13 @@ export function Billing() {
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm('Bạn có chắc chắn muốn xóa hóa đơn này? Thao tác này không thể hoàn tác.')) {
-      await deleteInvoice(id);
-    }
+    await deleteInvoice(id);
+    setSelectedInvoiceIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setFeedbackBanner({ type: 'success', message: 'Đã xóa hóa đơn.' });
   };
 
   const handleEditDate = (inv: any) => {
@@ -82,10 +89,10 @@ export function Billing() {
       const calculatedRent = calculateRentForMonth(room.price, room.leaseStart, room.leaseEnd, inv.month);
       const newTotal = calculatedRent + (inv.water || 0) + (inv.other || 0);
       await updateInvoice(inv.id, { rent: calculatedRent, total: newTotal });
-      alert(`Đã tính lại tiền phòng thành công: ${calculatedRent.toLocaleString()}đ`);
+      setFeedbackBanner({ type: 'success', message: `Đã tính lại tiền phòng thành công: ${calculatedRent.toLocaleString()}đ` });
     } catch (e) {
       console.error(e);
-      alert('Có lỗi xảy ra khi tính lại tiền!');
+      setFeedbackBanner({ type: 'error', message: 'Có lỗi xảy ra khi tính lại tiền!' });
     }
   };
 
@@ -96,7 +103,7 @@ export function Billing() {
     generateAll();
     setTimeout(() => {
       setIsGenerating(false);
-      alert(`Đã tạo hóa đơn cho ${pendingRooms.length} phòng.`);
+      setFeedbackBanner({ type: 'success', message: `Đã tạo hóa đơn cho ${pendingRooms.length} phòng.` });
     }, 500);
   };
 
@@ -112,17 +119,17 @@ export function Billing() {
   const [selectedPaymentDate, setSelectedPaymentDate] = useState<Record<string, string>>({});
 
   const handlePay = async (id: string) => {
-    if(window.confirm('Xác nhận thanh toán?')) {
-      await payInvoice(id, 'transfer');
-    }
+    await payInvoice(id, 'transfer');
+    setConfirmPayId(null);
+    setFeedbackBanner({ type: 'success', message: 'Đã xác nhận thanh toán.' });
   };
 
   const handleLandlordPay = async (id: string) => {
     const method = selectedMethod[id] || 'transfer';
     const payDate = selectedPaymentDate[id] || new Date().toISOString().split('T')[0];
-    if(window.confirm(`Xác nhận đã thu tiền (${getPaymentMethodLabel(method)}) vào ngày ${payDate}?`)) {
-      await payInvoice(id, method, payDate);
-    }
+    await payInvoice(id, method, payDate);
+    setConfirmPayId(null);
+    setFeedbackBanner({ type: 'success', message: `Đã thu tiền (${getPaymentMethodLabel(method)}) ngày ${payDate}.` });
   };
 
   const handleOpenCreateModal = () => {
@@ -178,12 +185,38 @@ export function Billing() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      {feedbackBanner && (
+        <div
+          className={cn(
+            "px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3",
+            feedbackBanner.type === 'error'
+              ? "bg-rose-500/15 border-rose-500/30 text-rose-300"
+              : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+          )}
+        >
+          <span>{feedbackBanner.message}</span>
+          <button type="button" onClick={() => setFeedbackBanner(null)} className="p-1 hover:opacity-80">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#f8fafc]">
-            {role === 'landlord' ? 'Quản lý Hóa đơn & Thu chi' : 'Hóa đơn & Thanh toán'}
+            <EditableText
+              value={getUiTitle('billing.title', role === 'landlord' ? 'Quản lý Hóa đơn & Thu chi' : 'Hóa đơn & Thanh toán')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('billing.title', val)}
+            />
           </h1>
-          <p className="text-[#94a3b8] text-sm">Theo dõi doanh thu tiền phòng và dịch vụ hàng tháng.</p>
+          <div className="text-[#94a3b8] text-sm">
+            <EditableText
+              value={getUiTitle('billing.subtitle', 'Theo dõi doanh thu tiền phòng và dịch vụ hàng tháng.')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('billing.subtitle', val)}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {role === 'landlord' && (
@@ -338,11 +371,41 @@ export function Billing() {
       )}
 
       {activeTab !== 'calculator' && (
+      <div className="space-y-3">
+        {role === 'landlord' && (
+          <BatchActionBar
+            selectedCount={selectedInvoiceIds.size}
+            totalCount={displayInvoices.length}
+            onSelectAll={() => setSelectedInvoiceIds(new Set(displayInvoices.map(i => i.id)))}
+            onClearSelection={() => setSelectedInvoiceIds(new Set())}
+            onDeleteSelected={async () => {
+              const ids = Array.from(selectedInvoiceIds);
+              await deleteInvoicesBatch(ids);
+              setSelectedInvoiceIds(new Set());
+              setFeedbackBanner({ type: 'success', message: `Đã xóa ${ids.length} hóa đơn đã chọn.` });
+            }}
+            itemLabel="hóa đơn"
+          />
+        )}
       <div className="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm whitespace-nowrap">
             <thead className="bg-[#0f172a]/50 uppercase text-[#94a3b8] text-xs tracking-wider border-b border-[#334155]">
               <tr>
+                {role === 'landlord' && (
+                  <th className="px-4 py-4 w-10">
+                    <input
+                      type="checkbox"
+                      checked={displayInvoices.length > 0 && displayInvoices.every(i => selectedInvoiceIds.has(i.id))}
+                      onChange={e => {
+                        if (e.target.checked) setSelectedInvoiceIds(new Set(displayInvoices.map(i => i.id)));
+                        else setSelectedInvoiceIds(new Set());
+                      }}
+                      aria-label="Chọn tất cả hóa đơn"
+                      className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-6 py-4 font-medium">Kỳ Thu</th>
                 {role === 'landlord' && <th className="px-6 py-4 font-medium">Phòng / Người thuê</th>}
                 <th className="px-6 py-4 font-medium">Tổng Tiền</th>
@@ -354,9 +417,28 @@ export function Billing() {
               {displayInvoices.map((inv) => {
                 const room = rooms.find(r => r.id === inv.roomId);
                 const tenant = tenants.find(t => t.id === inv.tenantId) || tenants.find(t => t.roomId === inv.roomId);
+                const isSelected = selectedInvoiceIds.has(inv.id);
 
                 return (
-                  <tr key={inv.id} className="hover:bg-[#334155]/30 group">
+                  <tr key={inv.id} className={cn("hover:bg-[#334155]/30 group", isSelected && "bg-[#38bdf8]/[0.08]")}>
+                    {role === 'landlord' && (
+                      <td className="px-4 py-4">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {
+                            setSelectedInvoiceIds(prev => {
+                              const next = new Set(prev);
+                              if (next.has(inv.id)) next.delete(inv.id);
+                              else next.add(inv.id);
+                              return next;
+                            });
+                          }}
+                          aria-label={`Chọn hóa đơn ${inv.month}`}
+                          className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="px-6 py-4">
                       <p className="font-bold text-[#f8fafc]">Tháng {inv.month}</p>
                       {editingFullId === inv.id ? (
@@ -472,17 +554,23 @@ export function Billing() {
                            >
                              <RefreshCw size={14} />
                            </button>
-                           <button 
-                             onClick={() => handleDelete(inv.id)}
-                             className="p-1.5 text-[#ef4444] hover:bg-[#ef4444]/10 rounded transition-colors"
+                           <InlineDeleteControl
+                             size="xs"
                              title="Xóa hóa đơn"
-                           >
-                             <Trash2 size={14} />
-                           </button>
+                             onConfirm={() => handleDelete(inv.id)}
+                           />
                         </div>
                       )}
                       {inv.status !== 'paid' && role === 'tenant' && (
-                        <Button size="sm" onClick={() => handlePay(inv.id)}>Thanh toán</Button>
+                        confirmPayId === inv.id ? (
+                          <span className="inline-flex items-center gap-1.5 bg-[#0f172a] border border-emerald-500/40 rounded-lg px-2 py-1 text-xs">
+                            <span className="text-emerald-300">Xác nhận?</span>
+                            <button type="button" onClick={() => handlePay(inv.id)} className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Thanh toán</button>
+                            <button type="button" onClick={() => setConfirmPayId(null)} className="px-1.5 py-0.5 rounded bg-white/10 text-[#cbd5e1]">Hủy</button>
+                          </span>
+                        ) : (
+                          <Button size="sm" onClick={() => setConfirmPayId(inv.id)}>Thanh toán</Button>
+                        )
                       )}
                       {inv.status !== 'paid' && role === 'landlord' && (
                         <div className="flex flex-col items-end gap-2">
@@ -504,7 +592,15 @@ export function Billing() {
                               <option value="ewallet">Ví điện tử / QR</option>
                             </select>
                           </div>
-                          <Button variant="outline" size="sm" onClick={() => handleLandlordPay(inv.id)}>Đánh dấu Thu</Button>
+                          {confirmPayId === inv.id ? (
+                            <span className="inline-flex items-center gap-1.5 bg-[#0f172a] border border-emerald-500/40 rounded-lg px-2 py-1 text-xs">
+                              <span className="text-emerald-300">Thu tiền?</span>
+                              <button type="button" onClick={() => handleLandlordPay(inv.id)} className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Xác nhận</button>
+                              <button type="button" onClick={() => setConfirmPayId(null)} className="px-1.5 py-0.5 rounded bg-white/10 text-[#cbd5e1]">Hủy</button>
+                            </span>
+                          ) : (
+                            <Button variant="outline" size="sm" onClick={() => setConfirmPayId(inv.id)}>Đánh dấu Thu</Button>
+                          )}
                         </div>
                       )}
                       {inv.status === 'paid' && (
@@ -522,7 +618,7 @@ export function Billing() {
               })}
               {displayInvoices.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-[#94a3b8] italic">
+                  <td colSpan={role === 'landlord' ? 6 : 5} className="px-6 py-12 text-center text-[#94a3b8] italic">
                     Không có hóa đơn nào trong mục này.
                   </td>
                 </tr>
@@ -530,6 +626,7 @@ export function Billing() {
             </tbody>
           </table>
         </div>
+      </div>
       </div>
       )}
 

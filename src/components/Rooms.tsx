@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Badge, Button } from './ui';
+import { Card, CardContent, Badge, Button, EditableText, InlineDeleteControl } from './ui';
 import { User, Check, Clock, X, Save, FileText, Plus, Trash2, Calendar, Paperclip, LogOut, Receipt, Download } from 'lucide-react';
 import { Room, cn, Attachment, formatDate, calculateRentForMonth } from '../lib/utils';
 import { RoomReports } from './RoomReports';
 
 export function RoomList() {
-  const { rooms, tenants, issues, invoices, updateRoom, updateTenant, addTenant, addRoom, deleteRoom, checkoutRoom, addInvoice, role, cleaningSchedules } = useAppContext();
+  const { rooms, tenants, issues, invoices, updateRoom, updateTenant, addTenant, addRoom, deleteRoom, checkoutRoom, addInvoice, role, cleaningSchedules, getUiTitle, updateUiTitle } = useAppContext();
   const [activeTab, setActiveTab] = useState<'grid' | 'reports'>('grid');
+  const [feedbackBanner, setFeedbackBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [confirmCheckoutId, setConfirmCheckoutId] = useState<string | null>(null);
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
   const [tempRoom, setTempRoom] = useState<Room | null>(null);
   const [tempTenantName, setTempTenantName] = useState('');
@@ -147,7 +149,7 @@ export function RoomList() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
        console.error("Chi tiết lỗi xuất Excel:", error);
-       alert(error instanceof Error ? error.message : "Lỗi xuất file Excel sơ đồ phòng!");
+       setFeedbackBanner({ type: 'error', message: error instanceof Error ? error.message : "Lỗi xuất file Excel sơ đồ phòng!" });
     } finally {
       setIsExportingLayout(false);
     }
@@ -231,7 +233,7 @@ export function RoomList() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
        console.error("Chi tiết lỗi xuất Excel:", error);
-       alert(error instanceof Error ? error.message : "Lỗi xuất file Excel báo cáo. Vui lòng thử lại!");
+       setFeedbackBanner({ type: 'error', message: error instanceof Error ? error.message : "Lỗi xuất file Excel báo cáo. Vui lòng thử lại!" });
     } finally {
       setIsExporting(false);
     }
@@ -349,7 +351,7 @@ export function RoomList() {
         }
       } catch (error) {
         console.error("Error saving room data:", error);
-        alert("Có lỗi xảy ra khi lưu dữ liệu. Vui lòng thử lại.");
+        setFeedbackBanner({ type: 'error', message: "Có lỗi xảy ra khi lưu dữ liệu. Vui lòng thử lại." });
       } finally {
         setIsSaving(false);
       }
@@ -359,10 +361,11 @@ export function RoomList() {
   const handleAddNewRoom = () => {
     const maxId = rooms.reduce((max, r) => {
       const num = parseInt(r.id.replace('r', ''));
-      return num > max ? num : max;
+      return !isNaN(num) && num > max ? num : max;
     }, 0);
-    const newId = `r${maxId + 1}`;
-    const nextRoomNum = rooms.length > 0 ? (Math.max(...rooms.map(r => parseInt(r.number))) + 1).toString() : "101";
+    const newId = `r${maxId + 1}-${Date.now()}`;
+    const numericRooms = rooms.map(r => parseInt(r.number)).filter(n => !isNaN(n));
+    const nextRoomNum = numericRooms.length > 0 ? (Math.max(...numericRooms) + 1).toString() : "101";
 
     addRoom({
       id: newId,
@@ -373,20 +376,20 @@ export function RoomList() {
       cleaningSchedule: [],
       attachments: []
     });
+    setFeedbackBanner({ type: 'success', message: `Đã thêm Phòng ${nextRoomNum}.` });
   };
 
-  const handleCheckout = (id: string) => {
-    if (window.confirm('Xác nhận trả phòng? Dữ liệu người thuê và thời hạn thuê sẽ được xóa để sẵn sàng cho khách mới.')) {
-      checkoutRoom(id);
-      setEditingRoomId(null);
-    }
+  const handleConfirmCheckout = (id: string) => {
+    checkoutRoom(id);
+    setConfirmCheckoutId(null);
+    setEditingRoomId(null);
+    setFeedbackBanner({ type: 'success', message: 'Đã xác nhận trả phòng.' });
   };
 
   const handleDeleteRoom = (id: string) => {
-    if (window.confirm('Bạn có chắc chắn muốn xóa phòng này khỏi hệ thống?')) {
-      deleteRoom(id);
-      setEditingRoomId(null);
-    }
+    deleteRoom(id);
+    setEditingRoomId(null);
+    setFeedbackBanner({ type: 'success', message: 'Đã xóa phòng khỏi hệ thống.' });
   };
 
   const addAttachment = () => {
@@ -433,9 +436,31 @@ export function RoomList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-[#f8fafc]">Quản lý Phòng</h1>
-        <div className="flex gap-3">
+      {feedbackBanner && (
+        <div
+          className={cn(
+            "px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3",
+            feedbackBanner.type === 'error'
+              ? "bg-rose-500/15 border-rose-500/30 text-rose-300"
+              : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+          )}
+        >
+          <span>{feedbackBanner.message}</span>
+          <button type="button" onClick={() => setFeedbackBanner(null)} className="p-1 hover:opacity-80">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <h1 className="text-2xl font-bold text-[#f8fafc]">
+          <EditableText
+            value={getUiTitle('rooms.title', 'Quản lý Phòng')}
+            canEdit={role === 'landlord'}
+            onSave={val => updateUiTitle('rooms.title', val)}
+          />
+        </h1>
+        <div className="flex flex-wrap gap-3">
            {activeTab === 'grid' && role === 'landlord' && (
              <Button 
                variant="outline" 
@@ -744,26 +769,48 @@ export function RoomList() {
 
             </div>
             
-            <div className="mt-8 pt-6 border-t border-[#334155] flex justify-between items-center">
-              <div className="flex gap-4 items-center">
+            <div className="mt-8 pt-6 border-t border-[#334155] flex flex-wrap gap-4 justify-between items-center">
+              <div className="flex flex-wrap gap-4 items-center">
                 {role === 'landlord' && (
-                  <button 
-                    onClick={() => handleDeleteRoom(tempRoom.id)}
-                    className="text-[#ef4444] text-xs font-bold flex items-center gap-2 hover:underline"
-                  >
-                    <Trash2 size={18} /> Xóa phòng
-                  </button>
+                  <InlineDeleteControl
+                    size="sm"
+                    label="Xóa phòng"
+                    title="Xóa phòng"
+                    onConfirm={() => handleDeleteRoom(tempRoom.id)}
+                  />
+                )}
+                {role === 'landlord' && tempRoom.status === 'occupied' && (
+                  confirmCheckoutId === tempRoom.id ? (
+                    <span className="inline-flex items-center gap-1.5 bg-amber-950/80 border border-amber-500/40 rounded-lg px-2 py-1 text-xs">
+                      <span className="text-amber-200">Xác nhận trả phòng?</span>
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmCheckout(tempRoom.id)}
+                        className="px-2 py-0.5 rounded bg-amber-500 text-[#0f172a] font-semibold"
+                      >
+                        Xác nhận
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCheckoutId(null)}
+                        className="px-1.5 py-0.5 rounded bg-white/10 text-[#cbd5e1]"
+                      >
+                        Hủy
+                      </button>
+                    </span>
+                  ) : (
+                    <button 
+                      type="button"
+                      onClick={() => setConfirmCheckoutId(tempRoom.id)}
+                      className="text-[#f59e0b] text-xs font-bold flex items-center gap-2 hover:underline border-l border-[#334155] pl-4"
+                    >
+                      <LogOut size={18} /> Trả phòng
+                    </button>
+                  )
                 )}
                 {role === 'landlord' && tempRoom.status === 'occupied' && (
                   <button 
-                    onClick={() => handleCheckout(tempRoom.id)}
-                    className="text-[#f59e0b] text-xs font-bold flex items-center gap-2 hover:underline border-l border-[#334155] pl-4"
-                  >
-                    <LogOut size={18} /> Trả phòng
-                  </button>
-                )}
-                {role === 'landlord' && tempRoom.status === 'occupied' && (
-                  <button 
+                    type="button"
                     onClick={() => {
                         const now = new Date();
                         const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -788,7 +835,7 @@ export function RoomList() {
                           type: 'other',
                           createdAt: now.toISOString()
                         });
-                        alert('Đã tạo hóa đơn cho phòng này!');
+                        setFeedbackBanner({ type: 'success', message: `Đã tạo hóa đơn cho Phòng ${tempRoom.number}!` });
                     }}
                     className="text-[#10b981] text-xs font-bold flex items-center gap-2 hover:underline border-l border-[#334155] pl-4"
                   >
@@ -828,8 +875,13 @@ export function RoomList() {
               <CardContent className="p-4 flex flex-col h-full">
                 <div className="flex justify-between items-start mb-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-xl font-bold text-[#f8fafc]">
-                      P.{room.number}
+                    <h3 className="text-xl font-bold text-[#f8fafc] inline-flex items-center gap-1">
+                      <span>P.</span>
+                      <EditableText
+                        value={room.number}
+                        canEdit={role === 'landlord'}
+                        onSave={val => updateRoom(room.id, { number: val })}
+                      />
                     </h3>
                     {room.isExtended && (
                       <span className="relative flex h-5">

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Card, CardHeader, CardContent, Badge, Button } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import { useAppContext } from '../lib/context';
 import { Task, TaskItem } from '../lib/utils';
 import { CheckSquare, Square, Plus, Trash2, CalendarClock, User, CheckCircle, Home, Printer, FileSpreadsheet, ListChecks, ClipboardList } from 'lucide-react';
@@ -8,9 +8,10 @@ import ExcelJS from 'exceljs';
 import { DailyTechnicianChecklist } from './DailyTechnicianChecklist';
 
 export function Tasks() {
-  const { user, role, tasks, addTask, updateTask, deleteTask, usersList, rooms } = useAppContext();
+  const { user, role, tasks, addTask, updateTask, deleteTask, deleteTasksBatch, usersList, rooms, getUiTitle, updateUiTitle } = useAppContext();
   const [activeView, setActiveView] = useState<'daily_checklist' | 'assigned_tasks'>('daily_checklist');
   const [exportError, setExportError] = useState<string | null>(null);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
   
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -370,8 +371,20 @@ export function Tasks() {
         <>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-           <h1 className="text-2xl font-bold text-[#f8fafc]">Công việc phân công theo phòng</h1>
-           <p className="text-[#94a3b8] mt-1 text-sm">Theo dõi tiến độ các phiếu giao việc chi tiết &amp; xuất báo cáo theo phòng</p>
+           <h1 className="text-2xl font-bold text-[#f8fafc]">
+             <EditableText
+               value={getUiTitle('tasks.title', 'Công việc phân công theo phòng')}
+               canEdit={role === 'landlord'}
+               onSave={val => updateUiTitle('tasks.title', val)}
+             />
+           </h1>
+           <div className="text-[#94a3b8] mt-1 text-sm">
+             <EditableText
+               value={getUiTitle('tasks.subtitle', 'Theo dõi tiến độ các phiếu giao việc chi tiết & xuất báo cáo theo phòng')}
+               canEdit={role === 'landlord'}
+               onSave={val => updateUiTitle('tasks.subtitle', val)}
+             />
+           </div>
         </div>
         
         <div className="flex flex-col sm:flex-row items-center gap-4">
@@ -401,8 +414,20 @@ export function Tasks() {
          <Card className="bg-[#1e293b] border-[#334155]">
             <div className="p-6 border-b border-[#334155] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                <div>
-                  <h2 className="text-xl font-bold text-[#f8fafc]">Báo cáo Bảo trì theo phòng</h2>
-                  <p className="text-sm text-[#94a3b8] mt-1 font-sans">Thống kê các hạng mục đã / đang thực hiện tại mỗi phòng</p>
+                  <h2 className="text-xl font-bold text-[#f8fafc]">
+                    <EditableText
+                      value={getUiTitle('tasks.reportTitle', 'Báo cáo Bảo trì theo phòng')}
+                      canEdit={role === 'landlord'}
+                      onSave={val => updateUiTitle('tasks.reportTitle', val)}
+                    />
+                  </h2>
+                  <div className="text-sm text-[#94a3b8] mt-1 font-sans">
+                    <EditableText
+                      value={getUiTitle('tasks.reportSubtitle', 'Thống kê các hạng mục đã / đang thực hiện tại mỗi phòng')}
+                      canEdit={role === 'landlord'}
+                      onSave={val => updateUiTitle('tasks.reportSubtitle', val)}
+                    />
+                  </div>
                </div>
                <div className="flex gap-2">
                   <Button onClick={handleExportMaintenanceExcel} disabled={isExportingExcel} className="flex items-center gap-2 bg-[#10b981]/20 text-[#10b981] hover:bg-[#10b981]/30 border-none">
@@ -583,20 +608,59 @@ export function Tasks() {
         </Card>
       )}
 
+      {role === 'landlord' && (
+        <BatchActionBar
+          selectedCount={selectedTaskIds.size}
+          totalCount={visibleTasks.length}
+          onSelectAll={() => setSelectedTaskIds(new Set(visibleTasks.map(t => t.id)))}
+          onClearSelection={() => setSelectedTaskIds(new Set())}
+          onDeleteSelected={async () => {
+            await deleteTasksBatch(Array.from(selectedTaskIds));
+            setSelectedTaskIds(new Set());
+          }}
+          itemLabel="phiếu công việc"
+        />
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
          {visibleTasks.map(task => {
             const assignee = safeUsersList.find(u => u.id === task.assignedTo);
             const progress = calculateProgress(task.items);
+            const isSelected = selectedTaskIds.has(task.id);
             return (
-               <Card key={task.id} className="flex flex-col border-[#334155] bg-[#1e293b] transition-all hover:bg-[#334155]/20">
+               <Card key={task.id} className={cn("flex flex-col border-[#334155] bg-[#1e293b] transition-all hover:bg-[#334155]/20", isSelected && "ring-2 ring-[#38bdf8]")}>
                   <div className="p-5 border-b border-[#334155] bg-[#0f172a]/30">
-                     <div className="flex justify-between items-start mb-2">
-                        <div className="flex flex-col gap-1 pr-4">
-                           <h3 className="font-bold text-[#f8fafc] text-lg">{task.title}</h3>
-                           <div>
-                              <Badge variant="ghost" className={cn("text-[10px] font-normal tracking-wide", task.type === 'daily' ? "border-[#10b981]/30 text-[#10b981]" : "border-[#f59e0b]/30 text-[#f59e0b]")}>
-                                 {task.type === 'daily' ? 'HẰNG NGÀY' : 'ĐỘT XUẤT'}
-                              </Badge>
+                     <div className="flex justify-between items-start mb-2 gap-2">
+                        <div className="flex items-start gap-2.5 pr-2 min-w-0">
+                           {role === 'landlord' && (
+                             <input
+                               type="checkbox"
+                               checked={isSelected}
+                               onChange={() => {
+                                 setSelectedTaskIds(prev => {
+                                   const next = new Set(prev);
+                                   if (next.has(task.id)) next.delete(task.id);
+                                   else next.add(task.id);
+                                   return next;
+                                 });
+                               }}
+                               aria-label={`Chọn ${task.title}`}
+                               className="mt-1.5 w-4 h-4 rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                             />
+                           )}
+                           <div className="flex flex-col gap-1 min-w-0">
+                             <h3 className="font-bold text-[#f8fafc] text-lg">
+                               <EditableText
+                                 value={task.title}
+                                 canEdit={role === 'landlord'}
+                                 onSave={val => updateTask(task.id, { title: val })}
+                               />
+                             </h3>
+                             <div>
+                                <Badge variant="ghost" className={cn("text-[10px] font-normal tracking-wide", task.type === 'daily' ? "border-[#10b981]/30 text-[#10b981]" : "border-[#f59e0b]/30 text-[#f59e0b]")}>
+                                   {task.type === 'daily' ? 'HẰNG NGÀY' : 'ĐỘT XUẤT'}
+                                </Badge>
+                             </div>
                            </div>
                         </div>
                         {getStatusBadge(task.status)}
@@ -637,26 +701,49 @@ export function Tasks() {
 
                      <div className="space-y-2 mt-auto">
                         {(task.items || []).map(item => (
-                           <label key={item.id} className={cn(
-                              "flex items-start gap-3 p-3 rounded-lg border transition-colors cursor-pointer",
+                           <div key={item.id} className={cn(
+                              "flex items-start gap-3 p-3 rounded-lg border transition-colors",
                               item.isCompleted ? "bg-[#22c55e]/5 border-[#22c55e]/20 text-[#94a3b8]" : "bg-[#0f172a] border-[#334155] hover:border-[#38bdf8]/50 text-[#f8fafc]"
                            )}>
                               <input 
                                  type="checkbox"
                                  checked={item.isCompleted}
                                  onChange={() => handleToggleSubtask(task.id, item.id, item.isCompleted)}
-                                 className="mt-0.5 rounded border-[#334155] bg-transparent text-[#22c55e] focus:ring-[#22c55e]"
+                                 className="mt-1 rounded border-[#334155] bg-transparent text-[#22c55e] focus:ring-[#22c55e] cursor-pointer"
                                  disabled={role !== 'technician' && role !== 'landlord'}
                               />
-                              <span className={cn("text-sm", item.isCompleted && "line-through italic")}>{item.title}</span>
-                           </label>
+                              <span className={cn("text-sm flex-1 min-w-0", item.isCompleted && "line-through italic")}>
+                                <EditableText
+                                  value={item.title}
+                                  canEdit={role === 'landlord'}
+                                  onSave={val => {
+                                    const updated = (task.items || []).map(si =>
+                                      si.id === item.id ? { ...si, title: val } : si
+                                    );
+                                    updateTask(task.id, { items: updated });
+                                  }}
+                                />
+                              </span>
+                           </div>
                         ))}
                      </div>
                   </div>
                   {role === 'landlord' && (
-                     <div className="p-3 bg-[#0f172a] border-t border-[#334155] rounded-b-xl flex justify-end gap-2">
+                     <div className="p-3 bg-[#0f172a] border-t border-[#334155] rounded-b-xl flex justify-end items-center gap-2">
                         <Button variant="ghost" className="text-[#38bdf8] hover:bg-[#38bdf8]/10 h-8 px-3 text-xs" onClick={() => handleEditTask(task)}>Sửa</Button>
-                        <Button variant="ghost" className="text-[#ef4444] hover:bg-[#ef4444]/10 h-8 px-3 text-xs" onClick={() => deleteTask(task.id)}>Xóa Task</Button>
+                        <InlineDeleteControl
+                          size="xs"
+                          label="Xóa Task"
+                          className="h-8 px-3"
+                          onConfirm={() => {
+                            deleteTask(task.id);
+                            setSelectedTaskIds(prev => {
+                              const next = new Set(prev);
+                              next.delete(task.id);
+                              return next;
+                            });
+                          }}
+                        />
                      </div>
                   )}
                </Card>

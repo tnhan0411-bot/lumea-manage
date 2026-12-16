@@ -1,11 +1,12 @@
 import React from 'react';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Button, Badge } from './ui';
+import { Card, CardContent, Button, Badge, EditableText, InlineDeleteControl } from './ui';
 import { User, Mail, Phone, MapPin, Shield, Settings, LogOut, Key, Building2, Users, X, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 export function Profile() {
-  const { user, role, logout, contracts, rooms, usersList, addUser, updateUser, deleteUser, tenants, deleteTenant } = useAppContext();
+  const { user, role, logout, contracts, rooms, usersList, addUser, updateUser, deleteUser, tenants, deleteTenant, getUiTitle, updateUiTitle } = useAppContext();
+  const [feedbackBanner, setFeedbackBanner] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null);
   
   // Building settings
   const [apartmentName, setApartmentName] = React.useState('Căn Hộ Nam Cầu Trần Thị Lý');
@@ -58,13 +59,13 @@ export function Profile() {
   const handlePasswordChange = () => {
     if (!user) return;
     if (newPassword.length < 6) {
-        alert("Mật khẩu phải lớn hơn 6 ký tự");
+        setFeedbackBanner({ type: 'error', message: "Mật khẩu phải lớn hơn 6 ký tự" });
         return;
     }
     updateUser(user.id, {
         password: newPassword
     });
-    alert("Đổi mật khẩu thành công!");
+    setFeedbackBanner({ type: 'success', message: "Đổi mật khẩu thành công!" });
     setIsChangingPassword(false);
     setNewPassword('');
   };
@@ -77,8 +78,30 @@ export function Profile() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      {feedbackBanner && (
+        <div
+          className={cn(
+            "px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3",
+            feedbackBanner.type === 'error'
+              ? "bg-rose-500/15 border-rose-500/30 text-rose-300"
+              : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+          )}
+        >
+          <span>{feedbackBanner.message}</span>
+          <button type="button" onClick={() => setFeedbackBanner(null)} className="p-1 hover:opacity-80">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-[#f8fafc]">Hồ sơ & Cấu hình</h1>
+        <h1 className="text-2xl font-bold text-[#f8fafc]">
+          <EditableText
+            value={getUiTitle('profile.title', 'Hồ sơ & Cấu hình')}
+            canEdit={role === 'landlord'}
+            onSave={val => updateUiTitle('profile.title', val)}
+          />
+        </h1>
         <Button 
           variant="outline" 
           onClick={logout}
@@ -345,14 +368,14 @@ export function Profile() {
                             <p className="text-[10px] text-[#64748b]">{s.email}</p>
                           </div>
                           {s.id !== user.id && (
-                            <button 
-                              onClick={() => {
-                                if(window.confirm('Xóa nhân viên này?')) deleteUser(s.id);
+                            <InlineDeleteControl
+                              size="xs"
+                              title="Xóa nhân viên"
+                              onConfirm={() => {
+                                deleteUser(s.id);
+                                setFeedbackBanner({ type: 'success', message: `Đã xóa nhân viên ${s.name}.` });
                               }}
-                              className="p-2 text-[#ef4444] hover:bg-[#ef4444]/10 rounded-lg transition-colors"
-                            >
-                              <Trash2 size={16} />
-                            </button>
+                            />
                           )}
                         </div>
                       </div>
@@ -394,14 +417,14 @@ export function Profile() {
                               <div className="text-right hidden sm:block">
                                 <p className="text-xs text-[#f8fafc]">{t.phone}</p>
                               </div>
-                              <button 
-                                onClick={() => {
-                                  if(window.confirm('Xóa hồ sơ người thuê này? Hợp đồng liên quan cũng sẽ bị ảnh hưởng.')) deleteTenant(t.id);
+                              <InlineDeleteControl
+                                size="xs"
+                                title="Xóa hồ sơ người thuê"
+                                onConfirm={() => {
+                                  deleteTenant(t.id);
+                                  setFeedbackBanner({ type: 'success', message: `Đã xóa hồ sơ ${t.name}.` });
                                 }}
-                                className="p-2 text-[#ef4444] hover:bg-[#ef4444]/10 rounded-lg transition-colors"
-                              >
-                                <Trash2 size={16} />
-                              </button>
+                              />
                             </div>
                          </div>
                        ))}

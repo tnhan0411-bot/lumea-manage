@@ -18,19 +18,23 @@ import {
   Repeat,
   ClipboardPlus,
   CalendarDays,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAppContext } from '../lib/context';
-import { Button } from './ui';
+import { Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import {
   cn,
   DAILY_CHECKLIST_GROUPS,
   DailyChecklistGroupId,
   DailyChecklistItem,
+  DailyChecklistRecurrence,
   formatDate,
   Room,
+  RoomCleaningStepDef,
   RoomCleaningTaskCheck,
   ROOM_CLEANING_STEPS,
   countRoomCleaningStepsDone,
+  isRoomCleaningStepDone,
 } from '../lib/utils';
 
 type StatusFilter = 'all' | 'pending' | 'completed';
@@ -109,10 +113,18 @@ export function DailyTechnicianChecklist() {
     rooms,
     cleaningSchedules,
     dailyChecklist,
+    addRoom,
+    updateRoom,
+    deleteRoom,
     toggleDailyChecklistItem,
     updateDailyChecklistItem,
     addDailyChecklistItem,
     deleteDailyChecklistItem,
+    deleteDailyChecklistItemsBatch,
+    updateDailyChecklistMeta,
+    addRoomCleaningStep,
+    updateRoomCleaningStep,
+    deleteRoomCleaningStep,
     toggleRoomCleaningStep,
     completeAllRoomCleaningSteps,
     updateRoomCleaningNote,
@@ -121,7 +133,13 @@ export function DailyTechnicianChecklist() {
   } = useAppContext();
 
   const canTick = role === 'technician' || role === 'landlord';
-  const isLandlord = role === 'landlord';
+  const canManage = role === 'landlord' || role === 'technician';
+
+  const activeRoomSteps: RoomCleaningStepDef[] = useMemo(() => {
+    return dailyChecklist?.roomSteps && dailyChecklist.roomSteps.length > 0
+      ? dailyChecklist.roomSteps
+      : ROOM_CLEANING_STEPS;
+  }, [dailyChecklist?.roomSteps]);
 
   const activeDate = dailyChecklist?.activeDate || new Date().toISOString().split('T')[0];
   const todayDayOfWeek = useMemo(() => {
@@ -134,9 +152,25 @@ export function DailyTechnicianChecklist() {
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [showAddRoomPicker, setShowAddRoomPicker] = useState(false);
 
-  // Quick Add / Edit Ad-Hoc Task Form
+  // Room CRUD & Room Step customization
+  const [showNewRoomForm, setShowNewRoomForm] = useState(false);
+  const [newRoomNumber, setNewRoomNumber] = useState('');
+  const [newRoomPrice, setNewRoomPrice] = useState('5000000');
+  const [newRoomAddToday, setNewRoomAddToday] = useState(true);
+  const [newRoomError, setNewRoomError] = useState<string | null>(null);
+
+  const [showStepConfig, setShowStepConfig] = useState(false);
+  const [newStepLabel, setNewStepLabel] = useState('');
+  const [newStepCategory, setNewStepCategory] = useState<'cleaning' | 'kitchen'>('cleaning');
+
+  // Batch selection for checklist items
+  const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
+
+  // Unified Add / Edit Task Form (supports extra_today, daily_evening, periodic)
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingExtraId, setEditingExtraId] = useState<string | null>(null);
+  const [extraGroupId, setExtraGroupId] = useState<Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'>>('extra_today');
+  const [extraRecurrence, setExtraRecurrence] = useState<DailyChecklistRecurrence>('once');
   const [extraTitle, setExtraTitle] = useState('');
   const [extraArea, setExtraArea] = useState('');
   const [extraTimeHint, setExtraTimeHint] = useState('');
@@ -240,7 +274,7 @@ export function DailyTechnicianChecklist() {
     );
   }, [dailyChecklist?.items]);
 
-  // Overall Daily Stats combining today's weekly-schedule room tasks (8 steps/room: 3 cleaning + 5 kitchen) + general tasks
+  // Overall Daily Stats combining today's weekly-schedule room tasks + general tasks
   const stats = useMemo(() => {
     let roomStepsTotal = 0;
     let roomStepsDone = 0;
@@ -249,10 +283,10 @@ export function DailyTechnicianChecklist() {
 
     todayScheduledRooms.forEach(({ room }) => {
       const check = roomCleaningChecks[room.id];
-      roomStepsTotal += ROOM_CLEANING_STEPS.length;
-      const doneForRoom = countRoomCleaningStepsDone(check);
+      roomStepsTotal += activeRoomSteps.length;
+      const doneForRoom = countRoomCleaningStepsDone(check, activeRoomSteps);
       roomStepsDone += doneForRoom;
-      if (doneForRoom === ROOM_CLEANING_STEPS.length) roomsCompletedCount += 1;
+      if (activeRoomSteps.length > 0 && doneForRoom === activeRoomSteps.length) roomsCompletedCount += 1;
       if (check?.hasIssue) roomIssueCount += 1;
     });
 
@@ -278,12 +312,31 @@ export function DailyTechnicianChecklist() {
       roomStepsDone,
       roomStepsTotal,
     };
-  }, [todayScheduledRooms, roomCleaningChecks, generalItems]);
+  }, [todayScheduledRooms, roomCleaningChecks, generalItems, activeRoomSteps]);
 
   const currentHour = new Date().getHours();
 
-  const openAddExtraForm = () => {
+  const getGroupDisplay = (groupId: Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'>) => {
+    const def = DAILY_CHECKLIST_GROUPS.find(g => g.id === groupId);
+    const custom = dailyChecklist?.groupMeta?.[groupId];
+    return {
+      title: custom?.title || def?.title || groupId,
+      subtitle: custom?.subtitle || def?.subtitle || '',
+    };
+  };
+
+  const openAddTaskForm = (
+    targetGroupId: Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'> = 'extra_today'
+  ) => {
     setEditingExtraId(null);
+    setExtraGroupId(targetGroupId);
+    setExtraRecurrence(
+      targetGroupId === 'daily_evening'
+        ? 'daily'
+        : targetGroupId === 'periodic'
+        ? 'weekly'
+        : 'once'
+    );
     setExtraTitle('');
     setExtraArea('');
     setExtraTimeHint('');
@@ -292,8 +345,14 @@ export function DailyTechnicianChecklist() {
     setShowAddForm(true);
   };
 
-  const openEditExtraForm = (item: DailyChecklistItem) => {
+  const openEditTaskForm = (item: DailyChecklistItem) => {
     setEditingExtraId(item.id);
+    const gId =
+      item.groupId === 'daily_evening' || item.groupId === 'periodic' || item.groupId === 'extra_today'
+        ? item.groupId
+        : 'extra_today';
+    setExtraGroupId(gId);
+    setExtraRecurrence(item.recurrence || 'once');
     setExtraTitle(item.title);
     setExtraArea(item.roomOrArea || '');
     setExtraTimeHint(item.timeHint || '');
@@ -302,38 +361,102 @@ export function DailyTechnicianChecklist() {
     setShowAddForm(true);
   };
 
-  const handleSaveExtraTask = async (e: React.FormEvent) => {
+  const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = extraTitle.trim();
     if (!cleanTitle) {
-      setExtraFormError('Vui lòng nhập tên công việc giao thêm.');
+      setExtraFormError('Vui lòng nhập tên công việc.');
       return;
     }
 
     if (editingExtraId) {
       await updateDailyChecklistItem(editingExtraId, {
+        groupId: extraGroupId,
+        recurrence: extraRecurrence,
         title: cleanTitle,
         roomOrArea: extraArea.trim() || undefined,
         timeHint: extraTimeHint.trim() || undefined,
         note: extraNote.trim() || undefined,
       });
-      showFeedback('Đã cập nhật tác vụ giao thêm.');
+      showFeedback('Đã cập nhật công việc.');
     } else {
       await addDailyChecklistItem({
-        id: `dc-extra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        groupId: 'extra_today',
+        id: `dc-${extraGroupId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        groupId: extraGroupId,
         title: cleanTitle,
-        recurrence: 'once',
+        recurrence: extraRecurrence,
         roomOrArea: extraArea.trim() || undefined,
         timeHint: extraTimeHint.trim() || undefined,
         note: extraNote.trim() || undefined,
         isCompleted: false,
         createdAt: new Date().toISOString(),
       });
-      showFeedback('Đã thêm tác vụ giao riêng vào danh sách hôm nay.');
+      showFeedback('Đã thêm công việc mới vào danh sách.');
     }
     setShowAddForm(false);
     setEditingExtraId(null);
+  };
+
+  const handleCreateRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = newRoomNumber.trim();
+    if (!num) {
+      setNewRoomError('Vui lòng nhập số/tên phòng.');
+      return;
+    }
+    if (rooms.some(r => r.number.toLowerCase() === num.toLowerCase())) {
+      setNewRoomError(`Phòng ${num} đã tồn tại.`);
+      return;
+    }
+    const newId = `r-${Date.now()}`;
+    await addRoom({
+      id: newId,
+      number: num,
+      status: 'available',
+      price: Math.max(0, Number(newRoomPrice) || 5000000),
+      features: [],
+      cleaningSchedule: [],
+      attachments: [],
+      recurringCleaning: { daysOfWeek: [todayDayOfWeek], time: '09:00' },
+    });
+    if (newRoomAddToday) {
+      await toggleExtraCleaningRoom(newId);
+    }
+    setNewRoomNumber('');
+    setNewRoomError(null);
+    setShowNewRoomForm(false);
+    showFeedback(`Đã thêm Phòng ${num}.`);
+  };
+
+  const handleAddRoomStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newStepLabel.trim();
+    if (!clean) return;
+    const newKey = `step_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    await addRoomCleaningStep({
+      key: newKey,
+      label: clean,
+      category: newStepCategory,
+    });
+    setNewStepLabel('');
+    showFeedback(`Đã thêm hạng mục "${clean}".`);
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedItemIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBatchDeleteItems = async () => {
+    const ids = Array.from(selectedItemIds);
+    if (ids.length === 0) return;
+    await deleteDailyChecklistItemsBatch(ids);
+    setSelectedItemIds(new Set());
+    showFeedback(`Đã xóa ${ids.length} công việc đã chọn.`);
   };
 
   const handleOpenNoteEditor = (item: DailyChecklistItem) => {
@@ -377,9 +500,7 @@ export function DailyTechnicianChecklist() {
     groupId: Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'>,
     fullWidth = false
   ) => {
-    const groupMeta = DAILY_CHECKLIST_GROUPS.find(g => g.id === groupId);
-    if (!groupMeta) return null;
-
+    const groupDisplay = getGroupDisplay(groupId);
     const GroupIcon = getGroupIcon(groupId);
     const groupAllItems = generalItems.filter(i => i.groupId === groupId);
     const groupCompletedCount = groupAllItems.filter(i => i.isCompleted).length;
@@ -399,30 +520,51 @@ export function DailyTechnicianChecklist() {
         )}
       >
         <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-start gap-3 min-w-0">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/10 text-[#38bdf8] flex items-center justify-center shrink-0 mt-0.5">
               <GroupIcon size={18} />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-semibold text-[#f8fafc]">{groupMeta.title}</h2>
+                <h2 className="text-base font-semibold text-[#f8fafc] min-w-0">
+                  <EditableText
+                    value={groupDisplay.title}
+                    canEdit={canManage}
+                    onSave={async val => {
+                      await updateDailyChecklistMeta({
+                        groupMeta: { [groupId]: { title: val, subtitle: groupDisplay.subtitle } },
+                      });
+                    }}
+                  />
+                </h2>
                 <span className="text-xs font-mono tabular-nums text-[#94a3b8]">
                   <span aria-hidden="true">· </span>
                   {groupCompletedCount}/{groupAllItems.length} xong
                 </span>
               </div>
-              <p className="text-xs text-[#94a3b8] mt-0.5">{groupMeta.subtitle}</p>
+              <div className="text-xs text-[#94a3b8] mt-0.5">
+                <EditableText
+                  value={groupDisplay.subtitle}
+                  canEdit={canManage}
+                  onSave={async val => {
+                    await updateDailyChecklistMeta({
+                      groupMeta: { [groupId]: { title: groupDisplay.title, subtitle: val } },
+                    });
+                  }}
+                />
+              </div>
             </div>
           </div>
 
-          {groupId === 'extra_today' && isLandlord && (
+          {canManage && (
             <Button
               size="sm"
-              onClick={openAddExtraForm}
-              className="whitespace-nowrap shrink-0 self-start sm:self-center min-h-[40px]"
+              variant={groupId === 'extra_today' ? 'primary' : 'outline'}
+              onClick={() => openAddTaskForm(groupId)}
+              className="whitespace-nowrap shrink-0 self-start sm:self-center min-h-[38px]"
             >
-              <Plus size={15} className="mr-1.5" />
-              Thêm tác vụ giao riêng hôm nay
+              <Plus size={15} className="mr-1" />
+              {groupId === 'extra_today' ? 'Thêm tác vụ giao riêng' : 'Thêm mới'}
             </Button>
           )}
         </div>
@@ -432,16 +574,31 @@ export function DailyTechnicianChecklist() {
             const isNightAlert =
               item.id === 'dc-night-patrol' && !item.isCompleted && currentHour >= 22;
             const isNoteEditorOpen = noteEditorItemId === item.id;
+            const isSelected = selectedItemIds.has(item.id);
 
             return (
               <div
                 key={item.id}
                 className={cn(
-                  'transition-colors',
-                  item.isCompleted ? 'bg-emerald-500/[0.04]' : 'hover:bg-white/[0.02]'
+                  'transition-colors group/row',
+                  isSelected
+                    ? 'bg-[#38bdf8]/[0.08]'
+                    : item.isCompleted
+                    ? 'bg-emerald-500/[0.04]'
+                    : 'hover:bg-white/[0.02]'
                 )}
               >
-                <div className="px-4 sm:px-5 py-3.5 flex items-start gap-3">
+                <div className="px-4 sm:px-5 py-3.5 flex items-start gap-2.5 sm:gap-3">
+                  {canManage && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectItem(item.id)}
+                      aria-label={`Chọn ${item.title}`}
+                      className="mt-3.5 w-4 h-4 rounded border-white/25 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                    />
+                  )}
+
                   <button
                     type="button"
                     disabled={!canTick}
@@ -452,7 +609,7 @@ export function DailyTechnicianChecklist() {
                         : `Đánh dấu hoàn thành ${item.title}`
                     }
                     className={cn(
-                      'w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-all border active:scale-95',
+                      'w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 transition-all border active:scale-95',
                       item.isCompleted
                         ? 'bg-emerald-500 border-emerald-400 text-[#0f172a] shadow-sm'
                         : 'bg-[#0f172a] border-white/20 text-transparent hover:border-[#38bdf8]',
@@ -463,11 +620,17 @@ export function DailyTechnicianChecklist() {
                   </button>
 
                   <div className="flex-1 min-w-0 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={!canTick}
-                      onClick={() => toggleDailyChecklistItem(item.id)}
-                      className="text-left w-full focus:outline-none group"
+                    <div
+                      role="button"
+                      tabIndex={canTick ? 0 : -1}
+                      onClick={() => canTick && toggleDailyChecklistItem(item.id)}
+                      onKeyDown={e => {
+                        if (canTick && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          toggleDailyChecklistItem(item.id);
+                        }
+                      }}
+                      className={cn('text-left w-full focus:outline-none group', canTick && 'cursor-pointer')}
                     >
                       <div
                         className={cn(
@@ -477,7 +640,14 @@ export function DailyTechnicianChecklist() {
                             : 'text-[#f8fafc] group-hover:text-[#38bdf8]'
                         )}
                       >
-                        {item.title}
+                        <EditableText
+                          value={item.title}
+                          canEdit={canManage}
+                          onSave={async val => {
+                            await updateDailyChecklistItem(item.id, { title: val });
+                            showFeedback('Đã đổi tên công việc.');
+                          }}
+                        />
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#94a3b8] mt-1.5">
@@ -524,7 +694,7 @@ export function DailyTechnicianChecklist() {
                           </>
                         )}
                       </div>
-                    </button>
+                    </div>
 
                     {(item.note || item.hasIssue) && (
                       <div
@@ -544,12 +714,12 @@ export function DailyTechnicianChecklist() {
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 mt-2">
-                      {groupId === 'daily_evening' && canTick && (
+                      {canTick && (
                         <button
                           type="button"
                           onClick={() => handleOpenNoteEditor(item)}
                           className={cn(
-                            'inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition-colors min-h-[36px]',
+                            'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border transition-colors min-h-[32px]',
                             item.hasIssue
                               ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
                               : isNoteEditorOpen
@@ -557,32 +727,35 @@ export function DailyTechnicianChecklist() {
                               : 'bg-[#0f172a]/70 border-white/10 text-[#94a3b8] hover:text-[#f8fafc]'
                           )}
                         >
-                          <MessageSquarePlus size={13} />
-                          {item.note || item.hasIssue ? 'Sửa ghi chú / lỗi' : 'Ghi chú lỗi'}
+                          <MessageSquarePlus size={12} />
+                          {item.note || item.hasIssue ? 'Sửa ghi chú / lỗi' : 'Ghi chú / báo lỗi'}
                         </button>
                       )}
 
-                      {groupId === 'extra_today' && isLandlord && (
+                      {canManage && (
                         <>
                           <button
                             type="button"
-                            onClick={() => openEditExtraForm(item)}
-                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#0f172a]/70 border border-white/10 text-[#38bdf8] hover:bg-[#38bdf8]/10 min-h-[36px]"
+                            onClick={() => openEditTaskForm(item)}
+                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-[#0f172a]/70 border border-white/10 text-[#38bdf8] hover:bg-[#38bdf8]/10 min-h-[32px]"
                           >
                             <Pencil size={12} />
                             Sửa
                           </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
+                          <InlineDeleteControl
+                            size="xs"
+                            label="Xóa"
+                            className="bg-[#0f172a]/70 border-white/10 px-2.5 py-1 min-h-[32px]"
+                            onConfirm={async () => {
                               await deleteDailyChecklistItem(item.id);
-                              showFeedback(`Đã xóa tác vụ "${item.title}".`);
+                              setSelectedItemIds(prev => {
+                                const next = new Set(prev);
+                                next.delete(item.id);
+                                return next;
+                              });
+                              showFeedback(`Đã xóa công việc "${item.title}".`);
                             }}
-                            className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#0f172a]/70 border border-white/10 text-rose-400 hover:bg-rose-500/10 min-h-[36px]"
-                          >
-                            <Trash2 size={12} />
-                            Xóa
-                          </button>
+                          />
                         </>
                       )}
                     </div>
@@ -633,7 +806,7 @@ export function DailyTechnicianChecklist() {
           {visibleGroupItems.length === 0 && (
             <div className="px-5 py-8 text-center text-xs text-[#94a3b8]">
               {groupAllItems.length === 0
-                ? 'Chưa có tác vụ giao thêm nào hôm nay.'
+                ? 'Chưa có công việc nào trong nhóm này. Bấm "+ Thêm mới" để tạo.'
                 : statusFilter === 'pending'
                 ? 'Nhóm này đã hoàn thành toàn bộ công việc hôm nay.'
                 : 'Chưa có công việc nào được tick hoàn thành trong nhóm này.'}
@@ -648,12 +821,14 @@ export function DailyTechnicianChecklist() {
   const filteredViewedRooms = useMemo(() => {
     if (!isViewingTodaySchedule) return viewedScheduledRooms;
     return viewedScheduledRooms.filter(({ room }) => {
-      const allDone = countRoomCleaningStepsDone(roomCleaningChecks[room.id]) === ROOM_CLEANING_STEPS.length;
+      const totalSteps = activeRoomSteps.length;
+      const allDone =
+        totalSteps > 0 && countRoomCleaningStepsDone(roomCleaningChecks[room.id], activeRoomSteps) === totalSteps;
       if (statusFilter === 'pending') return !allDone;
       if (statusFilter === 'completed') return allDone;
       return true;
     });
-  }, [viewedScheduledRooms, isViewingTodaySchedule, roomCleaningChecks, statusFilter]);
+  }, [viewedScheduledRooms, isViewingTodaySchedule, roomCleaningChecks, statusFilter, activeRoomSteps]);
 
   return (
     <div className="space-y-5 pb-20 sm:pb-6">
@@ -691,24 +866,37 @@ export function DailyTechnicianChecklist() {
               )}
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-[#f8fafc]">
-              Checklist Công Việc Kỹ Thuật Viên Hằng Ngày
+              <EditableText
+                value={dailyChecklist?.mainTitle || 'Checklist Công Việc Kỹ Thuật Viên Hằng Ngày'}
+                canEdit={canManage}
+                onSave={val => updateDailyChecklistMeta({ mainTitle: val })}
+              />
             </h2>
-            <p className="text-xs sm:text-sm text-[#94a3b8]">
-              {stats.roomsTotal > 0
-                ? `Hôm nay có ${stats.roomsTotal} phòng trong lịch vệ sinh hàng tuần (${stats.roomsCompletedCount}/${stats.roomsTotal} phòng xong)`
-                : 'Hôm nay không có phòng theo lịch vệ sinh cố định'}
-              <span aria-hidden="true"> · </span>
-              {stats.pending === 0 && stats.total > 0
-                ? 'Đã hoàn tất toàn bộ công việc trong ngày.'
-                : `Còn ${stats.pending} đầu việc cần xác nhận`}
-              {stats.issueCount > 0 ? ` · ${stats.issueCount} mục đang báo lỗi` : ''}
-            </p>
+            <div className="text-xs sm:text-sm text-[#94a3b8] space-y-0.5">
+              <div>
+                <EditableText
+                  value={dailyChecklist?.mainSubtitle || 'Theo dõi & xác nhận hoàn thành công việc hằng ngày, định kỳ và theo phòng'}
+                  canEdit={canManage}
+                  onSave={val => updateDailyChecklistMeta({ mainSubtitle: val })}
+                />
+              </div>
+              <p className="text-xs text-[#94a3b8]">
+                {stats.roomsTotal > 0
+                  ? `Hôm nay có ${stats.roomsTotal} phòng trong lịch vệ sinh hàng tuần (${stats.roomsCompletedCount}/${stats.roomsTotal} phòng xong)`
+                  : 'Hôm nay không có phòng theo lịch vệ sinh cố định'}
+                <span aria-hidden="true"> · </span>
+                {stats.pending === 0 && stats.total > 0
+                  ? 'Đã hoàn tất toàn bộ công việc trong ngày.'
+                  : `Còn ${stats.pending} đầu việc cần xác nhận`}
+                {stats.issueCount > 0 ? ` · ${stats.issueCount} mục đang báo lỗi` : ''}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {isLandlord && (
+            {canManage && (
               <Button
-                onClick={openAddExtraForm}
+                onClick={() => openAddTaskForm('extra_today')}
                 className="min-h-[44px] px-4 whitespace-nowrap shrink-0"
               >
                 <Plus size={16} className="mr-1.5" />
@@ -792,21 +980,21 @@ export function DailyTechnicianChecklist() {
         </div>
       </div>
 
-      {/* Inline Quick Form: + Thêm tác vụ giao riêng hôm nay */}
-      {showAddForm && isLandlord && (
+      {/* Inline Quick Form: + Thêm / Sửa công việc */}
+      {showAddForm && canManage && (
         <form
-          onSubmit={handleSaveExtraTask}
+          onSubmit={handleSaveTask}
           className="bg-[#1e293b] border border-[#38bdf8]/50 rounded-2xl p-4 sm:p-6 space-y-4 shadow-lg"
         >
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-base font-semibold text-[#f8fafc]">
                 {editingExtraId
-                  ? 'Chỉnh sửa tác vụ giao thêm'
-                  : '+ Thêm tác vụ giao riêng hôm nay'}
+                  ? 'Chỉnh sửa công việc'
+                  : '+ Thêm công việc mới vào Checklist'}
               </h3>
               <p className="text-xs text-[#94a3b8] mt-0.5">
-                Hiển thị ngay vào nhóm Giao thêm trong ngày cho kỹ thuật viên thực hiện.
+                Chọn nhóm danh mục và tần suất phù hợp để hiển thị ngay trong danh sách.
               </p>
             </div>
             <button
@@ -819,10 +1007,10 @@ export function DailyTechnicianChecklist() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
             <div className="md:col-span-2">
               <label className="block text-xs text-[#94a3b8] mb-1">
-                Tên công việc cần giao *
+                Tên công việc *
               </label>
               <input
                 type="text"
@@ -832,9 +1020,52 @@ export function DailyTechnicianChecklist() {
                   setExtraTitle(e.target.value);
                   setExtraFormError(null);
                 }}
-                placeholder="VD: Kiểm tra vòi sen phòng 401 hoặc thay bóng đèn hành lang tầng 3"
+                placeholder="VD: Kiểm tra vòi sen phòng 401 hoặc thay bóng đèn hành lang"
                 className="w-full bg-[#0f172a] border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-[#f8fafc] placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8] min-h-[44px]"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#94a3b8] mb-1">
+                Nhóm danh mục
+              </label>
+              <select
+                value={extraGroupId}
+                onChange={e => {
+                  const nextGroup = e.target.value as Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'>;
+                  setExtraGroupId(nextGroup);
+                  if (!editingExtraId) {
+                    setExtraRecurrence(
+                      nextGroup === 'daily_evening'
+                        ? 'daily'
+                        : nextGroup === 'periodic'
+                        ? 'weekly'
+                        : 'once'
+                    );
+                  }
+                }}
+                className="w-full bg-[#0f172a] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8] min-h-[44px]"
+              >
+                <option value="extra_today">{getGroupDisplay('extra_today').title}</option>
+                <option value="daily_evening">{getGroupDisplay('daily_evening').title}</option>
+                <option value="periodic">{getGroupDisplay('periodic').title}</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-[#94a3b8] mb-1">
+                Chu kỳ lặp
+              </label>
+              <select
+                value={extraRecurrence}
+                onChange={e => setExtraRecurrence(e.target.value as DailyChecklistRecurrence)}
+                className="w-full bg-[#0f172a] border border-white/15 rounded-xl px-3 py-2.5 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8] min-h-[44px]"
+              >
+                <option value="once">Giao riêng hôm nay (1 lần)</option>
+                <option value="daily">Hằng ngày</option>
+                <option value="weekly">Hằng tuần (7 ngày)</option>
+                <option value="biweekly">2 tuần/lần (14 ngày)</option>
+              </select>
             </div>
 
             <div>
@@ -845,7 +1076,7 @@ export function DailyTechnicianChecklist() {
                 type="text"
                 value={extraTimeHint}
                 onChange={e => setExtraTimeHint(e.target.value)}
-                placeholder="VD: 15:00 hoặc Trước 18h"
+                placeholder="VD: 15:00 hoặc Trước 23:00"
                 className="w-full bg-[#0f172a] border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-[#f8fafc] placeholder-[#64748b] focus:outline-none focus:border-[#38bdf8] min-h-[44px]"
               />
             </div>
@@ -926,7 +1157,7 @@ export function DailyTechnicianChecklist() {
               Hủy
             </Button>
             <Button type="submit" className="min-h-[42px]">
-              {editingExtraId ? 'Lưu cập nhật' : 'Lưu tác vụ hôm nay'}
+              {editingExtraId ? 'Lưu cập nhật' : 'Lưu công việc'}
             </Button>
           </div>
         </form>
@@ -935,27 +1166,66 @@ export function DailyTechnicianChecklist() {
       {/* SECTION 1: DỌN PHÒNG & THIẾT BỊ (TỪ DANH MỤC VỆ SINH HÀNG TUẦN) */}
       <section className="bg-[#1e293b]/85 border border-white/10 rounded-2xl overflow-hidden">
         <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#0f172a]/50 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/10 text-[#38bdf8] flex items-center justify-center shrink-0 mt-0.5">
               <Sparkles size={18} />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-semibold text-[#f8fafc]">
-                  Dọn phòng, Thiết bị &amp; Khu vực bếp (Theo Danh mục Vệ sinh hàng tuần)
+                  <EditableText
+                    value={
+                      dailyChecklist?.roomSectionTitle ||
+                      'Dọn phòng, Thiết bị & Khu vực bếp (Theo Danh mục Vệ sinh hàng tuần)'
+                    }
+                    canEdit={canManage}
+                    onSave={val => updateDailyChecklistMeta({ roomSectionTitle: val })}
+                  />
                 </h2>
                 <span className="text-xs font-mono tabular-nums text-[#94a3b8]">
                   <span aria-hidden="true">· </span>
                   {stats.roomStepsDone}/{stats.roomStepsTotal} hạng mục hôm nay
                 </span>
               </div>
-              <p className="text-xs text-[#94a3b8] mt-0.5">
-                Mỗi phòng đến lịch gồm 8 đầu việc: vệ sinh lọc điều hòa, cống thoát nước nhà vệ sinh, quạt trần và kiểm tra tình trạng tài sản khu vực bếp (bếp từ, tủ lạnh, lò vi sóng, hút mùi, thiết bị khác).
-              </p>
+              <div className="text-xs text-[#94a3b8] mt-0.5">
+                <EditableText
+                  value={
+                    dailyChecklist?.roomSectionSubtitle ||
+                    'Mỗi phòng đến lịch gồm các đầu việc vệ sinh thiết bị và kiểm tra tình trạng tài sản khu vực bếp.'
+                  }
+                  canEdit={canManage}
+                  onSave={val => updateDailyChecklistMeta({ roomSectionSubtitle: val })}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canManage && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowStepConfig(v => !v)}
+                  className={cn(
+                    'whitespace-nowrap shrink-0 border-white/15 min-h-[38px]',
+                    showStepConfig ? 'bg-[#38bdf8]/15 text-[#38bdf8] border-[#38bdf8]/40' : 'text-[#cbd5e1]'
+                  )}
+                >
+                  <SlidersHorizontal size={14} className="mr-1" />
+                  Đầu việc phòng ({activeRoomSteps.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowNewRoomForm(v => !v)}
+                  className="whitespace-nowrap shrink-0 border-white/15 text-[#38bdf8] min-h-[38px]"
+                >
+                  <Plus size={14} className="mr-1" />
+                  Thêm phòng mới
+                </Button>
+              </>
+            )}
             {isViewingTodaySchedule && canTick && (
               <Button
                 size="sm"
@@ -964,11 +1234,139 @@ export function DailyTechnicianChecklist() {
                 className="whitespace-nowrap shrink-0 border-white/15 text-[#f8fafc] min-h-[38px]"
               >
                 <Plus size={14} className="mr-1" />
-                Thêm phòng dọn phát sinh
+                Chọn phòng dọn phát sinh
               </Button>
             )}
           </div>
         </div>
+
+        {/* Inline Add New Room Form */}
+        {showNewRoomForm && canManage && (
+          <form
+            onSubmit={handleCreateRoom}
+            className="px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#0f172a]/70 flex flex-col sm:flex-row sm:items-end gap-3"
+          >
+            <div className="flex-1 min-w-[140px]">
+              <label className="block text-[11px] text-[#94a3b8] mb-1">Số / Tên phòng mới *</label>
+              <input
+                type="text"
+                value={newRoomNumber}
+                onChange={e => {
+                  setNewRoomNumber(e.target.value);
+                  setNewRoomError(null);
+                }}
+                placeholder="VD: 505"
+                className="w-full bg-[#1e293b] border border-white/15 rounded-lg px-3 py-2 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+              />
+            </div>
+            <div className="w-full sm:w-40">
+              <label className="block text-[11px] text-[#94a3b8] mb-1">Giá thuê mặc định (đ)</label>
+              <input
+                type="number"
+                value={newRoomPrice}
+                onChange={e => setNewRoomPrice(e.target.value)}
+                className="w-full bg-[#1e293b] border border-white/15 rounded-lg px-3 py-2 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-[#cbd5e1] pb-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={newRoomAddToday}
+                onChange={e => setNewRoomAddToday(e.target.checked)}
+                className="rounded border-white/20 bg-[#1e293b] text-[#38bdf8]"
+              />
+              <span>Hiển thị dọn hôm nay</span>
+            </label>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setShowNewRoomForm(false)}>
+                Hủy
+              </Button>
+              <Button type="submit" size="sm">
+                Lưu phòng
+              </Button>
+            </div>
+            {newRoomError && <span className="text-xs text-rose-400">{newRoomError}</span>}
+          </form>
+        )}
+
+        {/* Customizable Per-Room Steps Panel */}
+        {showStepConfig && canManage && (
+          <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#0f172a]/70 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-xs font-semibold text-[#f8fafc] uppercase tracking-wider">
+                  Tùy chỉnh danh sách đầu việc cho từng phòng
+                </h4>
+                <p className="text-[11px] text-[#94a3b8]">
+                  Bấm đúp hoặc biểu tượng bút để đổi tên đầu việc, thêm mới hoặc xóa bớt hạng mục.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStepConfig(false)}
+                className="text-xs text-[#38bdf8] hover:underline"
+              >
+                Thu gọn
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(['cleaning', 'kitchen'] as const).map(cat => {
+                const catSteps = activeRoomSteps.filter(s => s.category === cat);
+                return (
+                  <div key={cat} className="rounded-xl bg-[#1e293b]/70 border border-white/10 p-3 space-y-2">
+                    <div className="text-xs font-semibold text-[#38bdf8] flex items-center gap-1.5">
+                      {cat === 'cleaning' ? <Sparkles size={13} /> : <Utensils size={13} />}
+                      <span>{cat === 'cleaning' ? 'Vệ sinh thiết bị phòng' : 'Kiểm tra tài sản khu vực bếp'}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {catSteps.map(step => (
+                        <div
+                          key={step.key}
+                          className="flex items-center justify-between gap-2 bg-[#0f172a]/80 border border-white/5 rounded-lg px-2.5 py-1.5"
+                        >
+                          <div className="text-xs text-[#f8fafc] min-w-0 flex-1">
+                            <EditableText
+                              value={step.label}
+                              alwaysShowIcon
+                              onSave={val => updateRoomCleaningStep(step.key, { label: val })}
+                            />
+                          </div>
+                          <InlineDeleteControl
+                            size="xs"
+                            title="Xóa hạng mục này"
+                            onConfirm={() => deleteRoomCleaningStep(step.key)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleAddRoomStep} className="flex flex-col sm:flex-row gap-2 pt-1">
+              <select
+                value={newStepCategory}
+                onChange={e => setNewStepCategory(e.target.value as 'cleaning' | 'kitchen')}
+                className="bg-[#1e293b] border border-white/15 rounded-lg px-3 py-2 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+              >
+                <option value="cleaning">Nhóm: Vệ sinh thiết bị phòng</option>
+                <option value="kitchen">Nhóm: Kiểm tra tài sản bếp</option>
+              </select>
+              <input
+                type="text"
+                value={newStepLabel}
+                onChange={e => setNewStepLabel(e.target.value)}
+                placeholder="Nhập tên hạng mục kiểm tra phòng mới..."
+                className="flex-1 bg-[#1e293b] border border-white/15 rounded-lg px-3 py-2 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+              />
+              <Button type="submit" size="sm">
+                <Plus size={14} className="mr-1" /> Thêm hạng mục
+              </Button>
+            </form>
+          </div>
+        )}
 
         {/* Day-of-week selector showing weekly cleaning schedule */}
         <div className="px-4 sm:px-5 py-3 border-b border-white/10 bg-[#0f172a]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -1072,12 +1470,12 @@ export function DailyTechnicianChecklist() {
                   kitchenOther: false,
                   ...(roomCleaningChecks[room.id] || {}),
                 };
-                const doneCount = countRoomCleaningStepsDone(check);
-                const totalSteps = ROOM_CLEANING_STEPS.length;
-                const allDone = doneCount === totalSteps;
+                const doneCount = countRoomCleaningStepsDone(check, activeRoomSteps);
+                const totalSteps = activeRoomSteps.length;
+                const allDone = totalSteps > 0 && doneCount === totalSteps;
                 const isEditingRoomNote = roomNoteId === room.id;
-                const cleaningSteps = ROOM_CLEANING_STEPS.filter(s => s.category === 'cleaning');
-                const kitchenSteps = ROOM_CLEANING_STEPS.filter(s => s.category === 'kitchen');
+                const cleaningSteps = activeRoomSteps.filter(s => s.category === 'cleaning');
+                const kitchenSteps = activeRoomSteps.filter(s => s.category === 'kitchen');
 
                 return (
                   <div
@@ -1094,10 +1492,18 @@ export function DailyTechnicianChecklist() {
                     <div>
                       {/* Room Header */}
                       <div className="flex items-start justify-between gap-2 pb-3 border-b border-white/10">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg font-bold text-[#f8fafc] font-mono">
-                              Phòng {room.number}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-lg font-bold text-[#f8fafc] font-mono inline-flex items-center gap-1">
+                              <span>Phòng</span>
+                              <EditableText
+                                value={room.number}
+                                canEdit={canManage}
+                                onSave={async val => {
+                                  await updateRoom(room.id, { number: val });
+                                  showFeedback(`Đã đổi tên thành Phòng ${val}.`);
+                                }}
+                              />
                             </span>
                             {source === 'extra' && (
                               <span className="text-[11px] text-[#38bdf8]">Phát sinh</span>
@@ -1122,20 +1528,32 @@ export function DailyTechnicianChecklist() {
                           </div>
                         </div>
 
-                        {isViewingTodaySchedule && canTick && (
-                          <button
-                            type="button"
-                            onClick={() => completeAllRoomCleaningSteps(room.id)}
-                            className={cn(
-                              'px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 min-h-[36px]',
-                              allDone
-                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                                : 'bg-[#1e293b] border-white/15 text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#38bdf8]'
-                            )}
-                          >
-                            {allDone ? `Đã xong ${totalSteps}/${totalSteps}` : 'Tick xong hết'}
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isViewingTodaySchedule && canTick && (
+                            <button
+                              type="button"
+                              onClick={() => completeAllRoomCleaningSteps(room.id)}
+                              className={cn(
+                                'px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 min-h-[36px]',
+                                allDone
+                                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-[#1e293b] border-white/15 text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#38bdf8]'
+                              )}
+                            >
+                              {allDone ? `Đã xong ${totalSteps}/${totalSteps}` : 'Tick xong hết'}
+                            </button>
+                          )}
+                          {canManage && (
+                            <InlineDeleteControl
+                              size="xs"
+                              title={`Xóa Phòng ${room.number}`}
+                              onConfirm={async () => {
+                                await deleteRoom(room.id);
+                                showFeedback(`Đã xóa Phòng ${room.number}.`);
+                              }}
+                            />
+                          )}
+                        </div>
                       </div>
 
                       {/* Sub-group 1: Vệ sinh thiết bị phòng */}
@@ -1146,7 +1564,7 @@ export function DailyTechnicianChecklist() {
                         </div>
                         <div className="divide-y divide-white/5">
                           {cleaningSteps.map(step => {
-                            const checked = isViewingTodaySchedule ? Boolean(check[step.key]) : false;
+                            const checked = isViewingTodaySchedule ? isRoomCleaningStepDone(check, step.key) : false;
                             return (
                               <button
                                 key={step.key}
@@ -1192,7 +1610,7 @@ export function DailyTechnicianChecklist() {
                         </div>
                         <div className="divide-y divide-white/5">
                           {kitchenSteps.map(step => {
-                            const checked = isViewingTodaySchedule ? Boolean(check[step.key]) : false;
+                            const checked = isViewingTodaySchedule ? isRoomCleaningStepDone(check, step.key) : false;
                             return (
                               <button
                                 key={step.key}
@@ -1365,6 +1783,18 @@ export function DailyTechnicianChecklist() {
         </div>
       </section>
 
+      {/* Batch delete action bar for checklist items */}
+      {canManage && (
+        <BatchActionBar
+          selectedCount={selectedItemIds.size}
+          totalCount={generalItems.length}
+          onSelectAll={() => setSelectedItemIds(new Set(generalItems.map(i => i.id)))}
+          onClearSelection={() => setSelectedItemIds(new Set())}
+          onDeleteSelected={handleBatchDeleteItems}
+          itemLabel="công việc"
+        />
+      )}
+
       {/* SECTION 2-4: GIAO THÊM TRONG NGÀY, THƯỜNG NGÀY & CA TỐI, ĐỊNH KỲ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         {renderGroupCard('extra_today', true)}
@@ -1373,11 +1803,11 @@ export function DailyTechnicianChecklist() {
       </div>
 
       {/* Mobile Sticky Quick Action Bar (compact <= 10% viewport height) */}
-      {isLandlord && !showAddForm && (
+      {canManage && !showAddForm && (
         <div className="sm:hidden fixed bottom-0 left-0 right-0 z-30 p-3 bg-[#0f172a]/95 backdrop-blur-md border-t border-white/10">
           <button
             type="button"
-            onClick={openAddExtraForm}
+            onClick={() => openAddTaskForm('extra_today')}
             className="w-full h-11 rounded-xl bg-[#38bdf8] text-[#0f172a] font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
           >
             <Plus size={18} />

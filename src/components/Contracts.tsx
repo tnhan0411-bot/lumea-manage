@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Badge, Button } from './ui';
+import { Card, CardContent, Badge, Button, EditableText, InlineDeleteControl } from './ui';
 import { FileText, Calendar, DollarSign, User, Plus, Search, FileDown, Download, Trash2, Clock, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '../lib/utils';
@@ -9,7 +9,8 @@ export function Contracts() {
   const { 
     contracts, rooms, tenants, invoices, role, 
     addContract, deleteContract, updateContract, 
-    addTenant, updateTenant, updateRoom, addInvoice 
+    addTenant, updateTenant, updateRoom, addInvoice,
+    getUiTitle, updateUiTitle,
   } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -178,7 +179,13 @@ export function Contracts() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-[#f8fafc]">Quản lý Hợp đồng & Hồ sơ</h1>
+        <h1 className="text-2xl font-bold text-[#f8fafc]">
+          <EditableText
+            value={getUiTitle('contracts.title', 'Quản lý Hợp đồng & Hồ sơ')}
+            canEdit={role === 'landlord'}
+            onSave={val => updateUiTitle('contracts.title', val)}
+          />
+        </h1>
         <div className="flex gap-2 w-full md:w-auto">
           <div className="relative flex-1 md:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" size={18} />
@@ -325,7 +332,13 @@ export function Contracts() {
                           {room?.number}
                         </div>
                         <div>
-                          <h3 className="font-bold text-[#f8fafc] text-lg">{tenant?.name}</h3>
+                          <h3 className="font-bold text-[#f8fafc] text-lg">
+                            <EditableText
+                              value={tenant?.name || 'Khách thuê'}
+                              canEdit={role === 'landlord' && Boolean(tenant)}
+                              onSave={val => tenant && updateTenant(tenant.id, { name: val })}
+                            />
+                          </h3>
                           <p className="text-sm text-[#94a3b8]">{tenant?.email || 'N/A'} • {tenant?.phone}</p>
                         </div>
                       </div>
@@ -333,7 +346,7 @@ export function Contracts() {
                         <Badge variant={contract.status === 'active' ? 'success' : 'danger'}>
                           {contract.status === 'active' ? 'Đang hiệu lực' : 'Đã hết hạn'}
                         </Badge>
-                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                           <button onClick={() => setHistoryTenantId(contract.tenantId)} className="p-2 text-[#94a3b8] hover:text-[#10b981] transition-colors" title="Lịch sử">
                             <Clock size={16} />
                           </button>
@@ -342,9 +355,11 @@ export function Contracts() {
                               <button onClick={() => handleEdit(contract)} className="p-2 text-[#94a3b8] hover:text-[#38bdf8] transition-colors" title="Chỉnh sửa">
                                  <FileText size={16} />
                               </button>
-                              <button onClick={() => deleteContract(contract.id)} className="p-2 text-[#94a3b8] hover:text-[#ef4444] transition-colors" title="Xóa">
-                                 <Trash2 size={16} />
-                              </button>
+                              <InlineDeleteControl
+                                size="xs"
+                                title="Xóa hợp đồng"
+                                onConfirm={() => deleteContract(contract.id)}
+                              />
                             </>
                           )}
                         </div>

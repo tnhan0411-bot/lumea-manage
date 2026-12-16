@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardHeader, CardContent, Badge, Button } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import { CreditCard, Plus, Trash2, Calendar, DollarSign, Tag, FileText, Edit2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
@@ -17,9 +17,10 @@ const EXPENSE_CATEGORIES = [
 ];
 
 export function Expenses() {
-  const { expenses, addExpense, deleteExpense, updateExpense } = useAppContext();
+  const { role, expenses, addExpense, deleteExpense, deleteExpensesBatch, updateExpense, getUiTitle, updateUiTitle } = useAppContext();
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [selectedExpenseIds, setSelectedExpenseIds] = useState<Set<string>>(new Set());
 
   const [filterMode, setFilterMode] = useState<'period' | 'range'>('period');
   const [period, setPeriod] = useState(`${new Date().getFullYear()}-Q${Math.floor(new Date().getMonth()/3) + 1}`);
@@ -215,10 +216,22 @@ export function Expenses() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#f8fafc]">Quản lý Chi phí</h1>
-          <p className="text-[#94a3b8] text-sm">Theo dõi các khoản chi lương, vệ sinh, vật dụng...</p>
+          <h1 className="text-2xl font-bold text-[#f8fafc]">
+            <EditableText
+              value={getUiTitle('expenses.title', 'Quản lý Chi phí')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('expenses.title', val)}
+            />
+          </h1>
+          <div className="text-[#94a3b8] text-sm">
+            <EditableText
+              value={getUiTitle('expenses.subtitle', 'Theo dõi các khoản chi lương, vệ sinh, vật dụng...')}
+              canEdit={role === 'landlord'}
+              onSave={val => updateUiTitle('expenses.subtitle', val)}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="bg-[#1e293b] border border-[#334155] rounded-xl p-1 flex">
@@ -305,7 +318,15 @@ export function Expenses() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card className="md:col-span-1 h-fit">
-          <CardHeader title="Tổng quan chi phí" />
+          <CardHeader
+            title={
+              <EditableText
+                value={getUiTitle('expenses.overviewTitle', 'Tổng quan chi phí')}
+                canEdit={role === 'landlord'}
+                onSave={val => updateUiTitle('expenses.overviewTitle', val)}
+              />
+            }
+          />
           <CardContent className="space-y-6">
             <div className="p-4 bg-[#1e293b]/50 rounded-xl border border-[#334155]">
               <div className="flex justify-between items-center mb-2">
@@ -442,55 +463,91 @@ export function Expenses() {
           )}
 
           <div className="space-y-3">
-            <h3 className="text-sm font-bold text-[#64748b] uppercase tracking-wider mb-2">Lịch sử chi trong kỳ</h3>
+            <h3 className="text-sm font-bold text-[#64748b] uppercase tracking-wider mb-2">
+              <EditableText
+                value={getUiTitle('expenses.historyTitle', 'Lịch sử chi trong kỳ')}
+                canEdit={role === 'landlord'}
+                onSave={val => updateUiTitle('expenses.historyTitle', val)}
+              />
+            </h3>
+
+            <BatchActionBar
+              selectedCount={selectedExpenseIds.size}
+              totalCount={filteredExpenses.length}
+              onSelectAll={() => setSelectedExpenseIds(new Set(filteredExpenses.map(e => e.id)))}
+              onClearSelection={() => setSelectedExpenseIds(new Set())}
+              onDeleteSelected={async () => {
+                await deleteExpensesBatch(Array.from(selectedExpenseIds));
+                setSelectedExpenseIds(new Set());
+              }}
+              itemLabel="khoản chi"
+            />
+
             {filteredExpenses.length === 0 ? (
               <div className="text-center py-12 bg-[#1e293b]/50 rounded-xl border border-dashed border-[#334155]">
                 <FileText className="mx-auto h-12 w-12 text-[#334155] mb-3" />
                 <p className="text-[#94a3b8] font-medium">Chưa có dữ liệu chi phí nào.</p>
               </div>
             ) : (
-              filteredExpenses.sort((a,b) => b.date.localeCompare(a.date)).map(exp => (
-                <div key={exp.id} className="flex items-center justify-between p-4 bg-[#1e293b]/30 rounded-xl border border-[#334155] hover:bg-[#1e293b]/50 transition-colors group">
-                  <div className="flex items-center gap-4">
+              [...filteredExpenses].sort((a,b) => b.date.localeCompare(a.date)).map(exp => {
+                const isSelected = selectedExpenseIds.has(exp.id);
+                return (
+                <div key={exp.id} className={cn("flex items-center justify-between p-4 bg-[#1e293b]/30 rounded-xl border border-[#334155] hover:bg-[#1e293b]/50 transition-colors group", isSelected && "ring-1 ring-[#38bdf8] bg-[#38bdf8]/[0.06]")}>
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => {
+                        setSelectedExpenseIds(prev => {
+                          const next = new Set(prev);
+                          if (next.has(exp.id)) next.delete(exp.id);
+                          else next.add(exp.id);
+                          return next;
+                        });
+                      }}
+                      aria-label={`Chọn khoản chi ${exp.description || exp.date}`}
+                      className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                    />
                     <div className={cn("p-2.5 rounded-lg shrink-0", getCategoryColor(exp.category))}>
                       <Tag size={20} />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-semibold text-[#f8fafc]">{getCategoryLabel(exp.category)}</h4>
                         <span className="text-xs text-[#64748b]">|</span>
                         <span className="text-xs text-[#94a3b8] flex items-center gap-1">
                           <Calendar size={12} /> {exp.date}
                         </span>
                       </div>
-                      <p className="text-[#64748b] text-sm">{exp.description || 'Không có mô tả'}</p>
+                      <p className="text-[#64748b] text-sm truncate">{exp.description || 'Không có mô tả'}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="font-bold text-[#f8fafc]">{exp.amount.toLocaleString()} VND</span>
-                    <div className="flex items-center">
+                    <div className="flex items-center gap-1">
                       <button 
                         onClick={() => handleEdit(exp)}
-                        className="p-2 text-[#64748b] hover:text-[#38bdf8] transition-colors opacity-0 group-hover:opacity-100"
+                        className="p-2 text-[#64748b] hover:text-[#38bdf8] transition-colors sm:opacity-0 sm:group-hover:opacity-100"
                         title="Sửa"
                       >
                         <Edit2 size={16} />
                       </button>
-                      <button 
-                        onClick={async () => {
-                          if (window.confirm('Xác nhận xóa khoản chi này?')) {
-                            await deleteExpense(exp.id);
-                          }
+                      <InlineDeleteControl
+                        size="xs"
+                        title="Xóa khoản chi"
+                        onConfirm={async () => {
+                          await deleteExpense(exp.id);
+                          setSelectedExpenseIds(prev => {
+                            const next = new Set(prev);
+                            next.delete(exp.id);
+                            return next;
+                          });
                         }}
-                        className="p-2 text-[#64748b] hover:text-[#ef4444] transition-colors opacity-0 group-hover:opacity-100"
-                        title="Xóa"
-                      >
-                        <Trash2 size={16} />
-                      </button>
+                      />
                     </div>
                   </div>
                 </div>
-              ))
+              )})
             )}
           </div>
         </div>

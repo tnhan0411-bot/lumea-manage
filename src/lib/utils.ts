@@ -290,15 +290,14 @@ export interface DailyChecklistItem {
   createdAt?: string;
 }
 
-export type RoomCleaningStepKey =
-  | 'acFilter'
-  | 'bathroomDrain'
-  | 'ceilingFan'
-  | 'kitchenStove'
-  | 'kitchenFridge'
-  | 'kitchenMicrowave'
-  | 'kitchenHood'
-  | 'kitchenOther';
+export type RoomCleaningStepKey = string;
+
+export interface RoomCleaningStepDef {
+  key: string;
+  category: 'cleaning' | 'kitchen';
+  label: string;
+  isDefault?: boolean;
+}
 
 export interface RoomCleaningTaskCheck {
   acFilter: boolean;
@@ -309,35 +308,56 @@ export interface RoomCleaningTaskCheck {
   kitchenMicrowave?: boolean;
   kitchenHood?: boolean;
   kitchenOther?: boolean;
+  customSteps?: Record<string, boolean>;
   completedAt?: string;
   completedBy?: string;
   note?: string;
   hasIssue?: boolean;
+  [key: string]: any;
 }
 
-export const ROOM_CLEANING_STEPS: {
-  key: RoomCleaningStepKey;
-  category: 'cleaning' | 'kitchen';
-  label: string;
-}[] = [
-  { key: 'acFilter', category: 'cleaning', label: 'Vệ sinh lưới lọc điều hòa (máy lạnh)' },
-  { key: 'bathroomDrain', category: 'cleaning', label: 'Vệ sinh cống thoát nước nhà vệ sinh' },
-  { key: 'ceilingFan', category: 'cleaning', label: 'Vệ sinh quạt trần' },
-  { key: 'kitchenStove', category: 'kitchen', label: 'Kiểm tra tình trạng bếp từ' },
-  { key: 'kitchenFridge', category: 'kitchen', label: 'Kiểm tra tình trạng tủ lạnh' },
-  { key: 'kitchenMicrowave', category: 'kitchen', label: 'Kiểm tra tình trạng lò vi sóng' },
-  { key: 'kitchenHood', category: 'kitchen', label: 'Kiểm tra tình trạng hút mùi' },
-  { key: 'kitchenOther', category: 'kitchen', label: 'Kiểm tra thiết bị bếp khác (ấm siêu tốc, vòi rửa...)' },
+export const ROOM_CLEANING_STEPS: RoomCleaningStepDef[] = [
+  { key: 'acFilter', category: 'cleaning', label: 'Vệ sinh lưới lọc điều hòa (máy lạnh)', isDefault: true },
+  { key: 'bathroomDrain', category: 'cleaning', label: 'Vệ sinh cống thoát nước nhà vệ sinh', isDefault: true },
+  { key: 'ceilingFan', category: 'cleaning', label: 'Vệ sinh quạt trần', isDefault: true },
+  { key: 'kitchenStove', category: 'kitchen', label: 'Kiểm tra tình trạng bếp từ', isDefault: true },
+  { key: 'kitchenFridge', category: 'kitchen', label: 'Kiểm tra tình trạng tủ lạnh', isDefault: true },
+  { key: 'kitchenMicrowave', category: 'kitchen', label: 'Kiểm tra tình trạng lò vi sóng', isDefault: true },
+  { key: 'kitchenHood', category: 'kitchen', label: 'Kiểm tra tình trạng hút mùi', isDefault: true },
+  { key: 'kitchenOther', category: 'kitchen', label: 'Kiểm tra thiết bị bếp khác (ấm siêu tốc, vòi rửa...)', isDefault: true },
 ];
 
-export function countRoomCleaningStepsDone(check?: RoomCleaningTaskCheck | null): number {
+export function isRoomCleaningStepDone(
+  check: RoomCleaningTaskCheck | null | undefined,
+  stepKey: string
+): boolean {
+  if (!check) return false;
+  if (typeof check[stepKey] === 'boolean') return Boolean(check[stepKey]);
+  return Boolean(check.customSteps?.[stepKey]);
+}
+
+export function countRoomCleaningStepsDone(
+  check?: RoomCleaningTaskCheck | null,
+  steps: RoomCleaningStepDef[] = ROOM_CLEANING_STEPS
+): number {
   if (!check) return 0;
-  return ROOM_CLEANING_STEPS.reduce((sum, s) => sum + (check[s.key] ? 1 : 0), 0);
+  return steps.reduce((sum, s) => sum + (isRoomCleaningStepDone(check, s.key) ? 1 : 0), 0);
+}
+
+export interface DailyChecklistGroupMeta {
+  title: string;
+  subtitle?: string;
 }
 
 export interface DailyChecklistState {
   activeDate: string;
   lastResetAt?: string;
+  mainTitle?: string;
+  mainSubtitle?: string;
+  roomSectionTitle?: string;
+  roomSectionSubtitle?: string;
+  groupMeta?: Partial<Record<DailyChecklistGroupId, DailyChecklistGroupMeta>>;
+  roomSteps?: RoomCleaningStepDef[];
   items: DailyChecklistItem[];
   roomCleaningChecks?: Record<string, RoomCleaningTaskCheck>;
   extraCleaningRoomIds?: string[];
@@ -399,6 +419,7 @@ export interface Invoice {
   dueDate: string;
   issueDate?: string; // Add issueDate to determine exact time
   otherDesc?: string;
+  customTenantName?: string;
 }
 
 export interface ElectricityRecord {
@@ -414,7 +435,7 @@ export interface ElectricityRecord {
   paymentMethod?: 'cash' | 'transfer';
 }
 
-export type MaintenanceDeviceCategory =
+export type DefaultMaintenanceDeviceCategory =
   | 'air_conditioner'
   | 'washing_machine'
   | 'tv'
@@ -423,6 +444,16 @@ export type MaintenanceDeviceCategory =
   | 'electric_stove'
   | 'microwave'
   | 'other';
+
+export type MaintenanceDeviceCategory = string;
+
+export interface MaintenanceDeviceBranch {
+  id: string;
+  label: string;
+  aliases?: string[];
+  iconKey?: string;
+  isDefault?: boolean;
+}
 
 export type MaintenanceTaskType =
   | 'periodic'
@@ -450,19 +481,15 @@ export interface MaintenanceLog {
   updatedAt?: string;
 }
 
-export const MAINTENANCE_DEVICES: {
-  id: MaintenanceDeviceCategory;
-  label: string;
-  aliases: string[];
-}[] = [
-  { id: 'air_conditioner', label: 'Máy lạnh', aliases: ['máy lạnh', 'điều hòa', 'dieu hoa', 'may lanh', 'ac'] },
-  { id: 'washing_machine', label: 'Máy giặt', aliases: ['máy giặt', 'may giat', 'lồng giặt'] },
-  { id: 'tv', label: 'Tivi', aliases: ['tivi', 'tv', 'ti vi', 'màn hình'] },
-  { id: 'refrigerator', label: 'Tủ lạnh', aliases: ['tủ lạnh', 'tu lanh', 'ngăn đá'] },
-  { id: 'range_hood', label: 'Hút mùi', aliases: ['hút mùi', 'hut mui', 'máy hút mùi'] },
-  { id: 'electric_stove', label: 'Bếp điện', aliases: ['bếp điện', 'bep dien', 'bếp từ', 'bếp hồng ngoại'] },
-  { id: 'microwave', label: 'Lò vi sóng', aliases: ['lò vi sóng', 'lo vi song', 'microwave'] },
-  { id: 'other', label: 'Khác', aliases: ['khác', 'khac', 'khóa', 'đèn', 'nước', 'ống', 'vòi'] },
+export const MAINTENANCE_DEVICES: MaintenanceDeviceBranch[] = [
+  { id: 'air_conditioner', label: 'Máy lạnh', aliases: ['máy lạnh', 'điều hòa', 'dieu hoa', 'may lanh', 'ac'], iconKey: 'air_conditioner', isDefault: true },
+  { id: 'washing_machine', label: 'Máy giặt', aliases: ['máy giặt', 'may giat', 'lồng giặt'], iconKey: 'washing_machine', isDefault: true },
+  { id: 'tv', label: 'Tivi', aliases: ['tivi', 'tv', 'ti vi', 'màn hình'], iconKey: 'tv', isDefault: true },
+  { id: 'refrigerator', label: 'Tủ lạnh', aliases: ['tủ lạnh', 'tu lanh', 'ngăn đá'], iconKey: 'refrigerator', isDefault: true },
+  { id: 'range_hood', label: 'Hút mùi', aliases: ['hút mùi', 'hut mui', 'máy hút mùi'], iconKey: 'range_hood', isDefault: true },
+  { id: 'electric_stove', label: 'Bếp điện', aliases: ['bếp điện', 'bep dien', 'bếp từ', 'bếp hồng ngoại'], iconKey: 'electric_stove', isDefault: true },
+  { id: 'microwave', label: 'Lò vi sóng', aliases: ['lò vi sóng', 'lo vi song', 'microwave'], iconKey: 'microwave', isDefault: true },
+  { id: 'other', label: 'Khác', aliases: ['khác', 'khac', 'khóa', 'đèn', 'nước', 'ống', 'vòi'], iconKey: 'other', isDefault: true },
 ];
 
 export const MAINTENANCE_TASK_TYPES: {
@@ -484,8 +511,16 @@ export const MAINTENANCE_STATUSES: {
   { id: 'recheck_needed', label: 'Cần kiểm tra lại' },
 ];
 
-export function getDeviceLabel(category: MaintenanceDeviceCategory): string {
-  return MAINTENANCE_DEVICES.find(d => d.id === category)?.label || 'Khác';
+export function getDeviceLabel(
+  category: MaintenanceDeviceCategory,
+  branches: MaintenanceDeviceBranch[] = MAINTENANCE_DEVICES
+): string {
+  return (
+    branches.find(d => d.id === category)?.label ||
+    MAINTENANCE_DEVICES.find(d => d.id === category)?.label ||
+    category ||
+    'Khác'
+  );
 }
 
 export function getTaskTypeLabel(taskType: MaintenanceTaskType): string {

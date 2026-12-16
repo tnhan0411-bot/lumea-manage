@@ -26,9 +26,10 @@ import {
   Check,
   X,
   Edit2,
+  Plus,
 } from 'lucide-react';
 import { useAppContext } from '../lib/context';
-import { Button } from './ui';
+import { Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
 import {
   cn,
   ElectricityRecord,
@@ -116,7 +117,15 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
     electricityRecords,
     maintenanceLogs,
     payElectricity,
+    addElectricityRecord,
+    updateElectricityRecord,
+    deleteElectricityRecord,
+    deleteElectricityRecordsBatch,
+    getUiTitle,
+    updateUiTitle,
   } = useAppContext();
+
+  const isLandlord = role === 'landlord';
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -150,6 +159,20 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
   const [quickPayDate, setQuickPayDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [isPaying, setIsPaying] = useState(false);
 
+  // Full Create/Edit Modal & Multi-select batch delete
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [formRoomId, setFormRoomId] = useState(rooms[0]?.id || '');
+  const [formMonth, setFormMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [formInitMeter, setFormInitMeter] = useState('0');
+  const [formFinalMeter, setFormFinalMeter] = useState('');
+  const [formUnitPrice, setFormUnitPrice] = useState(String(DEFAULT_UNIT_PRICE));
+  const [formStatus, setFormStatus] = useState<'pending' | 'paid'>('pending');
+  const [formPayMethod, setFormPayMethod] = useState<'cash' | 'transfer'>('transfer');
+  const [formPayDate, setFormPayDate] = useState(new Date().toISOString().split('T')[0]);
+  const [formError, setFormError] = useState<string | null>(null);
+
   // Export & feedback
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -157,6 +180,97 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
   const showFeedback = (msg: string) => {
     setFeedbackMsg(msg);
     setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const openCreateModal = () => {
+    const defaultRoomId = rooms[0]?.id || '';
+    const last = electricityRecords
+      .filter(e => e.roomId === defaultRoomId)
+      .sort((a, b) => b.month.localeCompare(a.month))[0];
+    setEditingRecordId(null);
+    setFormRoomId(defaultRoomId);
+    setFormMonth(
+      selectedMonth !== 'all' ? selectedMonth : availableMonths[0] || new Date().toISOString().slice(0, 7)
+    );
+    setFormInitMeter(
+      String(last?.finalMeter ?? rooms.find(r => r.id === defaultRoomId)?.initialElectricityMeter ?? 0)
+    );
+    setFormFinalMeter('');
+    setFormUnitPrice(String(DEFAULT_UNIT_PRICE));
+    setFormStatus('pending');
+    setFormPayMethod('transfer');
+    setFormPayDate(new Date().toISOString().split('T')[0]);
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (row: EnrichedElectricityRow) => {
+    setEditingRecordId(row.id);
+    setFormRoomId(row.roomId);
+    setFormMonth(row.month);
+    setFormInitMeter(String(row.initialMeter));
+    setFormFinalMeter(row.finalMeter !== null ? String(row.finalMeter) : '');
+    setFormUnitPrice(String(row.unitPrice || DEFAULT_UNIT_PRICE));
+    setFormStatus(row.status);
+    setFormPayMethod(row.paymentMethod || 'transfer');
+    setFormPayDate(row.paymentDate || new Date().toISOString().split('T')[0]);
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const handleSaveModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formRoomId || !formMonth) {
+      setFormError('Vui lòng chọn phòng và kỳ ghi điện.');
+      return;
+    }
+    const init = Number(formInitMeter);
+    const hasFinal = formFinalMeter.trim() !== '';
+    const final = hasFinal ? Number(formFinalMeter) : undefined;
+    const unitPrice = Math.max(0, Number(formUnitPrice) || DEFAULT_UNIT_PRICE);
+
+    if (Number.isNaN(init) || (final !== undefined && Number.isNaN(final))) {
+      setFormError('Chỉ số điện phải là số hợp lệ.');
+      return;
+    }
+    if (final !== undefined && final < init) {
+      setFormError('Cảnh báo: Chỉ số điện cuối nhỏ hơn chỉ số điện đầu.');
+      return;
+    }
+
+    const usage = final !== undefined ? roundKwh(final - init) : 0;
+    const cost = Math.round(usage * unitPrice);
+
+    if (editingRecordId) {
+      await updateElectricityRecord(editingRecordId, {
+        roomId: formRoomId,
+        month: formMonth,
+        initialMeter: init,
+        finalMeter: final,
+        usage,
+        cost,
+        status: formStatus,
+        paymentMethod: formStatus === 'paid' ? formPayMethod : undefined,
+        paymentDate: formStatus === 'paid' ? formPayDate : undefined,
+      });
+      showFeedback('Đã cập nhật bản ghi chỉ số điện.');
+    } else {
+      await addElectricityRecord({
+        id: `elec-${formRoomId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        roomId: formRoomId,
+        month: formMonth,
+        initialMeter: init,
+        finalMeter: final,
+        usage,
+        cost,
+        status: formStatus,
+        ...(formStatus === 'paid'
+          ? { paymentMethod: formPayMethod, paymentDate: formPayDate }
+          : {}),
+      });
+      showFeedback('Đã thêm bản ghi chỉ số điện mới.');
+    }
+    setIsModalOpen(false);
   };
 
   // Enrich all electricity records with room, tenant, formula-based kWh, anomaly flags & collected money
@@ -708,7 +822,12 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-[#f8fafc]">
-              Báo cáo Quản lý Tiền điện &amp; Phân tích Tiêu thụ
+              <EditableText
+                value={getUiTitle('electricity.reportTitle', 'Báo cáo Quản lý Tiền điện & Phân tích Tiêu thụ')}
+                onSave={val => updateUiTitle('electricity.reportTitle', val)}
+                canEdit={isLandlord}
+                editTooltip="Đổi tiêu đề báo cáo tiền điện"
+              />
             </h2>
             <p className="text-xs text-[#94a3b8] mt-1">
               {selectedMonth === 'all'
@@ -720,11 +839,21 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isLandlord && (
+              <Button
+                size="sm"
+                onClick={openCreateModal}
+                className="whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus size={14} className="mr-1.5" />
+                Ghi chỉ số mới
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
               onClick={exportCSV}
-              className="whitespace-nowrap shrink-0 border-white/10 text-[#f8fafc] hover:bg-[#334155]"
+              className="whitespace-nowrap shrink-0 border-white/10 text-[#f8fafc] hover:bg-[#334155] cursor-pointer"
             >
               <Download size={14} className="mr-1.5" />
               Xuất CSV
@@ -734,7 +863,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
               variant="outline"
               disabled={isExportingExcel}
               onClick={exportExcel}
-              className="whitespace-nowrap shrink-0 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10"
+              className="whitespace-nowrap shrink-0 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
             >
               <FileSpreadsheet size={14} className="mr-1.5" />
               {isExportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
@@ -937,7 +1066,12 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-white/10">
             <div>
               <h3 className="text-base font-semibold text-[#f8fafc]">
-                Biểu đồ tiêu thụ điện theo phòng (kWh)
+                <EditableText
+                  value={getUiTitle('electricity.chartTitle', 'Biểu đồ tiêu thụ điện theo phòng (kWh)')}
+                  onSave={val => updateUiTitle('electricity.chartTitle', val)}
+                  canEdit={isLandlord}
+                  editTooltip="Đổi tiêu đề biểu đồ"
+                />
               </h3>
               <p className="text-xs text-[#94a3b8] mt-0.5">
                 Đường nét đứt thể hiện mức trung bình ({formatKwh(chartData.avgLine)} kWh) · Sắp xếp giảm dần theo kWh
@@ -1048,7 +1182,12 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
           <div className="flex items-center justify-between pb-4 border-b border-white/10">
             <div>
               <h3 className="text-base font-semibold text-[#f8fafc]">
-                Top phòng sử dụng điện nhiều
+                <EditableText
+                  value={getUiTitle('electricity.topTitle', 'Top phòng sử dụng điện nhiều')}
+                  onSave={val => updateUiTitle('electricity.topTitle', val)}
+                  canEdit={isLandlord}
+                  editTooltip="Đổi tiêu đề bảng xếp hạng"
+                />
               </h3>
               <p className="text-xs text-[#94a3b8] mt-0.5">
                 Xếp hạng kWh cao nhất · Rà soát thiết bị công suất lớn
@@ -1160,7 +1299,12 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
         <div className="p-4 sm:p-5 border-b border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-[#f8fafc]">
-              Bảng tổng hợp chỉ số điện &amp; số tiền đã thu
+              <EditableText
+                value={getUiTitle('electricity.tableTitle', 'Bảng tổng hợp chỉ số điện & số tiền đã thu')}
+                onSave={val => updateUiTitle('electricity.tableTitle', val)}
+                canEdit={isLandlord}
+                editTooltip="Đổi tiêu đề bảng tổng hợp"
+              />
             </h3>
             <p className="text-xs text-[#94a3b8] mt-0.5">
               Tổng số điện = Chỉ số điện cuối − Chỉ số điện đầu · Tự động kiểm tra chênh lệch chỉ số âm
@@ -1184,7 +1328,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                 key={tab.id}
                 onClick={() => setFilterMode(tab.id)}
                 className={cn(
-                  'px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0',
+                  'px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer',
                   filterMode === tab.id
                     ? 'bg-[#38bdf8] text-[#0f172a] font-semibold'
                     : 'text-[#94a3b8] hover:text-[#f8fafc]'
@@ -1196,10 +1340,44 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
           </div>
         </div>
 
+        {isLandlord && selectedIds.length > 0 && (
+          <div className="px-4 pt-3">
+            <BatchActionBar
+              selectedCount={selectedIds.length}
+              totalCount={tableRows.length}
+              onSelectAll={() => setSelectedIds(tableRows.map(r => r.id))}
+              onClearSelection={() => setSelectedIds([])}
+              onDeleteSelected={async () => {
+                const count = selectedIds.length;
+                await deleteElectricityRecordsBatch(selectedIds);
+                setSelectedIds([]);
+                showFeedback(`Đã xóa ${count} bản ghi tiền điện.`);
+              }}
+              itemLabel="bản ghi tiền điện"
+            />
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-[#0f172a]/70 text-[#94a3b8] text-xs border-b border-white/10">
               <tr>
+                {isLandlord && (
+                  <th className="px-3 py-3.5 text-center w-10">
+                    <input
+                      type="checkbox"
+                      checked={
+                        tableRows.length > 0 &&
+                        tableRows.every(r => selectedIds.includes(r.id))
+                      }
+                      onChange={e =>
+                        setSelectedIds(e.target.checked ? tableRows.map(r => r.id) : [])
+                      }
+                      aria-label="Chọn tất cả bản ghi tiền điện"
+                      className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                    />
+                  </th>
+                )}
                 {selectedMonth === 'all' && (
                   <th className="px-4 py-3.5 font-medium whitespace-nowrap">
                     <button
@@ -1244,7 +1422,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                   </button>
                 </th>
                 <th className="px-4 py-3.5 font-medium whitespace-nowrap">Trạng thái thu</th>
-                {role === 'landlord' && (
+                {isLandlord && (
                   <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">Thao tác</th>
                 )}
               </tr>
@@ -1258,14 +1436,37 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                 const isHigh = pctVsAvg !== null && pctVsAvg > 0;
                 const isCriticalHigh = pctVsAvg !== null && pctVsAvg >= 35;
 
+                const isChecked = selectedIds.includes(row.id);
+
                 return (
                   <tr
                     key={row.id}
                     className={cn(
-                      'hover:bg-[#334155]/25 transition-colors',
-                      row.isMeterAnomaly && 'bg-rose-500/5'
+                      'transition-colors',
+                      isChecked
+                        ? 'bg-[#38bdf8]/5'
+                        : row.isMeterAnomaly
+                          ? 'bg-rose-500/5 hover:bg-rose-500/10'
+                          : 'hover:bg-[#334155]/25'
                     )}
                   >
+                    {isLandlord && (
+                      <td className="px-3 py-3.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() =>
+                            setSelectedIds(prev =>
+                              prev.includes(row.id)
+                                ? prev.filter(id => id !== row.id)
+                                : [...prev, row.id]
+                            )
+                          }
+                          aria-label={`Chọn ${row.roomLabel}`}
+                          className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {selectedMonth === 'all' && (
                       <td className="px-4 py-3.5 font-mono tabular-nums text-xs text-[#cbd5e1] whitespace-nowrap">
                         {row.month}
@@ -1370,7 +1571,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                         </span>
                       )}
                     </td>
-                    {role === 'landlord' && (
+                    {isLandlord && (
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         {quickPayId === row.id ? (
                           <div className="inline-flex items-center gap-1.5 bg-[#0f172a] border border-white/10 rounded-lg p-1.5">
@@ -1391,21 +1592,21 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                             <button
                               disabled={isPaying}
                               onClick={() => handleConfirmQuickPay(row)}
-                              className="p-1.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30"
+                              className="p-1.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 cursor-pointer"
                               title="Xác nhận thu tiền"
                             >
                               <Check size={14} />
                             </button>
                             <button
                               onClick={() => setQuickPayId(null)}
-                              className="p-1.5 rounded bg-white/5 text-[#94a3b8] hover:text-[#f8fafc]"
+                              className="p-1.5 rounded bg-white/5 text-[#94a3b8] hover:text-[#f8fafc] cursor-pointer"
                               title="Hủy"
                             >
                               <X size={14} />
                             </button>
                           </div>
                         ) : (
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex items-center gap-1.5">
                             {row.status === 'pending' && !row.isMeterAnomaly && row.billedAmount > 0 && (
                               <button
                                 onClick={() => {
@@ -1413,20 +1614,28 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                                   setQuickPayMethod('transfer');
                                   setQuickPayDate(new Date().toISOString().split('T')[0]);
                                 }}
-                                className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0"
+                                className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 Thu tiền
                               </button>
                             )}
-                            {onJumpToEdit && (
-                              <button
-                                onClick={() => onJumpToEdit(row.raw)}
-                                className="p-1.5 rounded-md text-[#94a3b8] hover:text-[#38bdf8] hover:bg-white/5 transition-colors"
-                                title="Chỉnh sửa chỉ số điện"
-                              >
-                                <Edit2 size={14} />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(row)}
+                              className="p-1.5 rounded-md text-[#94a3b8] hover:text-[#38bdf8] hover:bg-white/5 transition-colors cursor-pointer"
+                              title="Chỉnh sửa chỉ số điện"
+                            >
+                              <Edit2 size={14} />
+                            </button>
+                            <InlineDeleteControl
+                              onConfirm={async () => {
+                                await deleteElectricityRecord(row.id);
+                                setSelectedIds(prev => prev.filter(id => id !== row.id));
+                                showFeedback(`Đã xóa bản ghi điện ${row.roomLabel}.`);
+                              }}
+                              size="xs"
+                              title={`Xóa bản ghi ${row.roomLabel}`}
+                            />
                           </div>
                         )}
                       </td>
@@ -1439,7 +1648,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                 <tr>
                   <td
                     colSpan={
-                      (selectedMonth === 'all' ? 8 : 7) + (role === 'landlord' ? 1 : 0)
+                      (selectedMonth === 'all' ? 8 : 7) + (isLandlord ? 2 : 0)
                     }
                     className="px-6 py-12 text-center text-[#94a3b8]"
                   >
@@ -1452,6 +1661,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
             {tableRows.length > 0 && (
               <tfoot className="bg-[#0f172a]/80 border-t border-white/15 text-sm font-semibold">
                 <tr>
+                  {isLandlord && <td className="px-3 py-4" />}
                   {selectedMonth === 'all' && <td className="px-4 py-4" />}
                   <td className="px-4 py-4 text-[#f8fafc] whitespace-nowrap">
                     TỔNG CỘNG ({tableTotals.count} bản ghi)
@@ -1468,13 +1678,197 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                     {formatVND(tableTotals.totalCollected)}
                   </td>
                   <td className="px-4 py-4" />
-                  {role === 'landlord' && <td className="px-4 py-4" />}
+                  {isLandlord && <td className="px-4 py-4" />}
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
       </div>
+
+      {/* Modal: Tạo / Chỉnh sửa bản ghi tiền điện từ tab Báo cáo */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-[#1e293b] border border-white/10 rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between bg-[#0f172a]/60">
+              <h3 className="text-base font-semibold text-[#f8fafc]">
+                {editingRecordId ? 'Chỉnh sửa bản ghi tiền điện' : 'Ghi chỉ số điện mới'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="text-[#94a3b8] hover:text-[#f8fafc] p-1 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveModal} className="p-5 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Phòng</label>
+                  <select
+                    value={formRoomId}
+                    onChange={e => {
+                      const rId = e.target.value;
+                      setFormRoomId(rId);
+                      if (!editingRecordId) {
+                        const last = electricityRecords
+                          .filter(rec => rec.roomId === rId)
+                          .sort((a, b) => b.month.localeCompare(a.month))[0];
+                        setFormInitMeter(
+                          String(
+                            last?.finalMeter ??
+                              rooms.find(r => r.id === rId)?.initialElectricityMeter ??
+                              0
+                          )
+                        );
+                      }
+                    }}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc]"
+                  >
+                    {rooms.map(r => (
+                      <option key={r.id} value={r.id}>
+                        Phòng {r.number}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Kỳ (Tháng/Năm)</label>
+                  <input
+                    type="month"
+                    value={formMonth}
+                    onChange={e => setFormMonth(e.target.value)}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Chỉ số đầu</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={formInitMeter}
+                    onChange={e => {
+                      setFormInitMeter(e.target.value);
+                      setFormError(null);
+                    }}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc] font-mono"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Chỉ số cuối</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={formFinalMeter}
+                    onChange={e => {
+                      setFormFinalMeter(e.target.value);
+                      setFormError(null);
+                    }}
+                    placeholder="Chưa chốt"
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Đơn giá (đ)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={formUnitPrice}
+                    onChange={e => setFormUnitPrice(e.target.value)}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc] font-mono"
+                  />
+                </div>
+              </div>
+
+              {formFinalMeter.trim() !== '' &&
+                !Number.isNaN(Number(formFinalMeter)) &&
+                !Number.isNaN(Number(formInitMeter)) && (
+                  <div className="bg-[#0f172a]/70 border border-white/10 rounded-lg px-3 py-2.5 flex items-center justify-between text-xs">
+                    <span className="text-[#94a3b8]">Tạm tính tiêu thụ:</span>
+                    {Number(formFinalMeter) < Number(formInitMeter) ? (
+                      <span className="text-rose-400 font-medium">
+                        Chỉ số cuối nhỏ hơn chỉ số đầu
+                      </span>
+                    ) : (
+                      <span className="font-mono tabular-nums text-[#38bdf8] font-semibold">
+                        {roundKwh(Number(formFinalMeter) - Number(formInitMeter))} kWh ·{' '}
+                        {formatVND(
+                          Math.round(
+                            (Number(formFinalMeter) - Number(formInitMeter)) *
+                              (Number(formUnitPrice) || DEFAULT_UNIT_PRICE)
+                          )
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Trạng thái thu</label>
+                  <select
+                    value={formStatus}
+                    onChange={e => setFormStatus(e.target.value as 'pending' | 'paid')}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc]"
+                  >
+                    <option value="pending">Chờ thu</option>
+                    <option value="paid">Đã thu</option>
+                  </select>
+                </div>
+                {formStatus === 'paid' && (
+                  <div>
+                    <label className="block text-xs text-[#94a3b8] mb-1">Hình thức thu</label>
+                    <select
+                      value={formPayMethod}
+                      onChange={e => setFormPayMethod(e.target.value as 'cash' | 'transfer')}
+                      className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc]"
+                    >
+                      <option value="transfer">Chuyển khoản</option>
+                      <option value="cash">Tiền mặt</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {formStatus === 'paid' && (
+                <div>
+                  <label className="block text-xs text-[#94a3b8] mb-1">Ngày thu</label>
+                  <input
+                    type="date"
+                    value={formPayDate}
+                    onChange={e => setFormPayDate(e.target.value)}
+                    className="w-full bg-[#0f172a] border border-white/10 rounded-lg px-3 py-2 text-[#f8fafc]"
+                  />
+                </div>
+              )}
+
+              {formError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsModalOpen(false)}
+                >
+                  Hủy
+                </Button>
+                <Button type="submit">{editingRecordId ? 'Cập nhật' : 'Lưu chỉ số'}</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

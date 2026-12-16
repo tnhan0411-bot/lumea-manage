@@ -4,6 +4,9 @@ import {
   Card,
   CardContent,
   Button,
+  EditableText,
+  InlineDeleteControl,
+  BatchActionBar,
 } from './ui';
 import {
   AirVent,
@@ -35,9 +38,9 @@ import {
   cn,
   formatDate,
   formatVND,
-  MAINTENANCE_DEVICES,
   MAINTENANCE_STATUSES,
   MAINTENANCE_TASK_TYPES,
+  MaintenanceDeviceBranch,
   MaintenanceDeviceCategory,
   MaintenanceLog,
   MaintenanceStatus,
@@ -48,7 +51,7 @@ import {
   Room,
 } from '../lib/utils';
 
-const DEVICE_ICONS: Record<MaintenanceDeviceCategory, React.ComponentType<{ className?: string; size?: number }>> = {
+const DEVICE_ICONS: Record<string, React.ComponentType<{ className?: string; size?: number }>> = {
   air_conditioner: AirVent,
   washing_machine: WashingMachine,
   tv: Tv,
@@ -58,6 +61,23 @@ const DEVICE_ICONS: Record<MaintenanceDeviceCategory, React.ComponentType<{ clas
   microwave: Microwave,
   other: Wrench,
 };
+
+const ICON_KEY_OPTIONS: { value: string; label: string }[] = [
+  { value: 'other', label: 'Mặc định (Cờ lê)' },
+  { value: 'air_conditioner', label: 'Máy lạnh' },
+  { value: 'washing_machine', label: 'Máy giặt' },
+  { value: 'tv', label: 'Tivi' },
+  { value: 'refrigerator', label: 'Tủ lạnh' },
+  { value: 'range_hood', label: 'Quạt / Hút mùi' },
+  { value: 'electric_stove', label: 'Bếp điện' },
+  { value: 'microwave', label: 'Lò vi sóng' },
+];
+
+function getDeviceIcon(category: string, branches: MaintenanceDeviceBranch[]) {
+  const branch = branches.find(b => b.id === category);
+  const key = branch?.iconKey || category;
+  return DEVICE_ICONS[key] || Wrench;
+}
 
 const STATUS_STYLES: Record<
   MaintenanceStatus,
@@ -110,18 +130,22 @@ function sortLogsNewestFirst(logs: MaintenanceLog[]): MaintenanceLog[] {
   });
 }
 
-function logMatchesSearch(log: MaintenanceLog, rawQuery: string): boolean {
+function logMatchesSearch(
+  log: MaintenanceLog,
+  rawQuery: string,
+  branches: MaintenanceDeviceBranch[]
+): boolean {
   const q = normalizeVi(rawQuery);
   if (!q) return true;
 
-  const deviceMeta = MAINTENANCE_DEVICES.find(d => d.id === log.deviceCategory);
+  const deviceMeta = branches.find(d => d.id === log.deviceCategory);
   const aliasesText = deviceMeta ? deviceMeta.aliases.join(' ') : '';
 
   const haystack = normalizeVi(
     [
       log.roomNumber,
       `phong ${log.roomNumber}`,
-      getDeviceLabel(log.deviceCategory),
+      getDeviceLabel(log.deviceCategory, branches),
       aliasesText,
       getTaskTypeLabel(log.taskType),
       getMaintenanceStatusLabel(log.status),
@@ -157,10 +181,20 @@ export function Maintenance() {
     updateIssue,
     editIssue,
     deleteIssue,
+    addRoom,
+    updateRoom,
+    deleteRoom,
     maintenanceLogs,
     addMaintenanceLog,
     updateMaintenanceLog,
     deleteMaintenanceLog,
+    deleteMaintenanceLogsBatch,
+    maintenanceDevices,
+    addMaintenanceDevice,
+    updateMaintenanceDevice,
+    deleteMaintenanceDevice,
+    getUiTitle,
+    updateUiTitle,
   } = useAppContext();
 
   const isStaff = role === 'landlord' || role === 'technician';
@@ -198,6 +232,21 @@ export function Maintenance() {
   const [issueDueDate, setIssueDueDate] = useState('');
   const [issueFilterStatus, setIssueFilterStatus] = useState<'all' | 'open' | 'in-progress' | 'resolved'>('all');
   const [confirmDeleteIssueId, setConfirmDeleteIssueId] = useState<string | null>(null);
+
+  // Room & Device Branch CRUD + Batch Log Deletion state
+  const [showAddRoomForm, setShowAddRoomForm] = useState(false);
+  const [newRoomNumber, setNewRoomNumber] = useState('');
+  const [newRoomPrice, setNewRoomPrice] = useState('5500000');
+  const [newRoomStatus, setNewRoomStatus] = useState<'available' | 'occupied'>('available');
+  const [roomFormError, setRoomFormError] = useState('');
+
+  const [showAddDeviceForm, setShowAddDeviceForm] = useState(false);
+  const [newDeviceLabel, setNewDeviceLabel] = useState('');
+  const [newDeviceIconKey, setNewDeviceIconKey] = useState('other');
+
+  const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
+
+  const resolveDeviceLabel = (category: string) => getDeviceLabel(category, maintenanceDevices);
 
   // Sorted rooms list (filtered for tenant if tenant role)
   const sortedRooms = useMemo(() => {
@@ -258,10 +307,10 @@ export function Maintenance() {
     return scopedLogs.filter(log => {
       if (filterDevice !== 'all' && log.deviceCategory !== filterDevice) return false;
       if (filterStatus !== 'all' && log.status !== filterStatus) return false;
-      if (!logMatchesSearch(log, searchQuery)) return false;
+      if (!logMatchesSearch(log, searchQuery, maintenanceDevices)) return false;
       return true;
     });
-  }, [scopedLogs, filterDevice, filterStatus, searchQuery]);
+  }, [scopedLogs, filterDevice, filterStatus, searchQuery, maintenanceDevices]);
 
   const filteredRooms = useMemo(() => {
     if (!hasGlobalFilter) return sortedRooms;
@@ -291,10 +340,10 @@ export function Maintenance() {
     return roomLogs.filter(log => {
       if (selectedDevice !== 'all' && log.deviceCategory !== selectedDevice) return false;
       if (roomStatusFilter !== 'all' && log.status !== roomStatusFilter) return false;
-      if (!logMatchesSearch(log, roomSearchQuery)) return false;
+      if (!logMatchesSearch(log, roomSearchQuery, maintenanceDevices)) return false;
       return true;
     });
-  }, [roomLogs, selectedDevice, roomStatusFilter, roomSearchQuery]);
+  }, [roomLogs, selectedDevice, roomStatusFilter, roomSearchQuery, maintenanceDevices]);
 
   // Handlers
   const openRoomDetail = (roomId: string, initialDevice: MaintenanceDeviceCategory | 'all' = 'all') => {
@@ -303,6 +352,52 @@ export function Maintenance() {
     setRoomSearchQuery('');
     setRoomStatusFilter('all');
     setConfirmDeleteLogId(null);
+    setSelectedLogIds([]);
+  };
+
+  const handleAddRoomSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = newRoomNumber.trim();
+    if (!num) {
+      setRoomFormError('Vui lòng nhập số/tên phòng.');
+      return;
+    }
+    if (rooms.some(r => r.number.trim().toLowerCase() === num.toLowerCase())) {
+      setRoomFormError(`Phòng ${num} đã tồn tại.`);
+      return;
+    }
+    const newRoom: Room = {
+      id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      number: num,
+      price: Math.max(0, Number(newRoomPrice) || 0),
+      status: newRoomStatus,
+      features: [],
+      cleaningSchedule: [],
+      attachments: [],
+    };
+    await addRoom(newRoom);
+    setNewRoomNumber('');
+    setRoomFormError('');
+    setShowAddRoomForm(false);
+  };
+
+  const handleAddDeviceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newDeviceLabel.trim();
+    if (!label) return;
+    const newBranch: MaintenanceDeviceBranch = {
+      id: `dev-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      label,
+      aliases: [label],
+      iconKey: newDeviceIconKey,
+      isDefault: false,
+    };
+    await addMaintenanceDevice(newBranch);
+    setNewDeviceLabel('');
+    setNewDeviceIconKey('other');
+    setShowAddDeviceForm(false);
+    setSelectedDevice(newBranch.id);
+    setSelectedLogIds([]);
   };
 
   const openCreateModal = (
@@ -312,7 +407,8 @@ export function Maintenance() {
   ) => {
     const defaultRoomId = presetRoomId || selectedRoom?.id || sortedRooms[0]?.id || '';
     const defaultDevice: MaintenanceDeviceCategory =
-      presetDevice || (selectedDevice !== 'all' ? selectedDevice : 'air_conditioner');
+      presetDevice ||
+      (selectedDevice !== 'all' ? selectedDevice : maintenanceDevices[0]?.id || 'air_conditioner');
 
     setEditingLogId(null);
     setFormError('');
@@ -479,6 +575,7 @@ export function Maintenance() {
                   onClick={() => {
                     setSelectedRoomId(null);
                     setSelectedDevice('all');
+                    setSelectedLogIds([]);
                   }}
                   className="hover:text-[#38bdf8] transition-colors inline-flex items-center gap-1 font-medium cursor-pointer"
                 >
@@ -490,7 +587,7 @@ export function Maintenance() {
                 {selectedDevice !== 'all' && (
                   <>
                     <span aria-hidden="true">/</span>
-                    <span className="text-[#38bdf8] font-medium">{getDeviceLabel(selectedDevice)}</span>
+                    <span className="text-[#38bdf8] font-medium">{resolveDeviceLabel(selectedDevice)}</span>
                   </>
                 )}
               </>
@@ -498,16 +595,43 @@ export function Maintenance() {
               <span>Vận hành tòa nhà · Lịch sử thiết bị</span>
             )}
           </div>
-          <h1 className="text-2xl font-bold text-[#f8fafc] tracking-tight">
-            {activeTab === 'devices' && selectedRoom
-              ? `Bảo trì Phòng ${selectedRoom.number}`
-              : 'Quản lý Bảo trì Thiết bị'}
+          <h1 className="text-2xl font-bold text-[#f8fafc] tracking-tight flex items-center gap-2">
+            {activeTab === 'devices' && selectedRoom ? (
+              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                <span>Bảo trì Phòng</span>
+                <EditableText
+                  value={selectedRoom.number}
+                  onSave={val => updateRoom(selectedRoom.id, { number: val })}
+                  canEdit={isStaff}
+                  editTooltip="Đổi số/tên phòng"
+                />
+              </span>
+            ) : (
+              <EditableText
+                value={getUiTitle('maintenance.title', 'Quản lý Bảo trì Thiết bị')}
+                onSave={val => updateUiTitle('maintenance.title', val)}
+                canEdit={isStaff}
+                editTooltip="Đổi tiêu đề trang Bảo trì"
+              />
+            )}
           </h1>
-          <p className="text-sm text-[#94a3b8]">
-            {activeTab === 'devices' && selectedRoom
-              ? 'Theo dõi chi tiết 8 nhánh thiết bị và toàn bộ lịch sử sửa chữa, bảo dưỡng theo thời gian.'
-              : 'Tra cứu nhanh lịch sử bảo trì theo từng phòng, phân nhánh 8 nhóm thiết bị và ghi nhận xử lý sự cố.'}
-          </p>
+          <div className="text-sm text-[#94a3b8]">
+            {activeTab === 'devices' && selectedRoom ? (
+              <span>
+                Theo dõi chi tiết {maintenanceDevices.length} nhánh thiết bị và toàn bộ lịch sử sửa chữa, bảo dưỡng theo thời gian.
+              </span>
+            ) : (
+              <EditableText
+                value={getUiTitle(
+                  'maintenance.subtitle',
+                  'Tra cứu nhanh lịch sử bảo trì theo từng phòng, phân nhánh nhóm thiết bị và ghi nhận xử lý sự cố.'
+                )}
+                onSave={val => updateUiTitle('maintenance.subtitle', val)}
+                canEdit={isStaff}
+                editTooltip="Chỉnh sửa mô tả"
+              />
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -565,7 +689,7 @@ export function Maintenance() {
               <Plus size={16} />
               {selectedRoom
                 ? selectedDevice !== 'all'
-                  ? `Thêm ${getDeviceLabel(selectedDevice)}`
+                  ? `Thêm ${resolveDeviceLabel(selectedDevice)}`
                   : `Thêm bảo trì P.${selectedRoom.number}`
                 : 'Ghi nhận bảo trì'}
             </Button>
@@ -661,8 +785,8 @@ export function Maintenance() {
                       onChange={e => setFilterDevice(e.target.value as MaintenanceDeviceCategory | 'all')}
                       className="px-3 py-2.5 rounded-lg bg-[#0f172a] border border-white/10 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
                     >
-                      <option value="all">Tất cả 8 thiết bị</option>
-                      {MAINTENANCE_DEVICES.map(dev => (
+                      <option value="all">Tất cả {maintenanceDevices.length} thiết bị</option>
+                      {maintenanceDevices.map(dev => (
                         <option key={dev.id} value={dev.id}>
                           {dev.label}
                         </option>
@@ -714,8 +838,8 @@ export function Maintenance() {
                   >
                     Tất cả
                   </button>
-                  {MAINTENANCE_DEVICES.map(dev => {
-                    const Icon = DEVICE_ICONS[dev.id];
+                  {maintenanceDevices.map(dev => {
+                    const Icon = getDeviceIcon(dev.id, maintenanceDevices);
                     const isSelected = filterDevice === dev.id;
                     return (
                       <button
@@ -758,7 +882,7 @@ export function Maintenance() {
                   ) : (
                     <div className="divide-y divide-white/5">
                       {globalMatchingLogs.map(log => {
-                        const DevIcon = DEVICE_ICONS[log.deviceCategory];
+                        const DevIcon = getDeviceIcon(log.deviceCategory, maintenanceDevices);
                         const statusInfo = STATUS_STYLES[log.status];
                         const StatusIcon = statusInfo.Icon;
                         const matchedRoom = sortedRooms.find(r => logMatchesRoom(log, r));
@@ -771,7 +895,7 @@ export function Maintenance() {
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-semibold text-[#f8fafc] inline-flex items-center gap-1.5">
                                   <DevIcon size={14} className="text-[#38bdf8]" />
-                                  {getDeviceLabel(log.deviceCategory)} - Phòng {log.roomNumber}
+                                  {resolveDeviceLabel(log.deviceCategory)} - Phòng {log.roomNumber}
                                 </span>
                                 <span aria-hidden="true" className="text-[#64748b]">·</span>
                                 <span className="font-mono tabular-nums text-[#38bdf8]">
@@ -803,7 +927,7 @@ export function Maintenance() {
                                   onClick={() => openRoomDetail(matchedRoom.id, log.deviceCategory)}
                                   className="text-xs text-[#38bdf8] border-[#38bdf8]/40 hover:bg-[#38bdf8]/10 whitespace-nowrap cursor-pointer"
                                 >
-                                  Mở P.{matchedRoom.number} → {getDeviceLabel(log.deviceCategory)}
+                                  Mở P.{matchedRoom.number} → {resolveDeviceLabel(log.deviceCategory)}
                                 </Button>
                               )}
                             </div>
@@ -817,14 +941,99 @@ export function Maintenance() {
 
               {/* Room List Grid */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-[#f8fafc]">
-                    Danh sách phòng ({filteredRooms.length})
-                  </h2>
-                  <span className="text-xs text-[#94a3b8]">
-                    Chọn một phòng để xem 8 nhánh thiết bị và lịch sử bảo trì
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-[#f8fafc] flex items-center gap-1.5">
+                      <EditableText
+                        value={getUiTitle('maintenance.roomsTitle', 'Danh sách phòng')}
+                        onSave={val => updateUiTitle('maintenance.roomsTitle', val)}
+                        canEdit={isStaff}
+                        editTooltip="Đổi tiêu đề danh sách phòng"
+                      />
+                      <span className="text-[#94a3b8] font-normal tabular-nums">({filteredRooms.length})</span>
+                    </h2>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs text-[#94a3b8] hidden sm:inline">
+                      Chọn một phòng để xem {maintenanceDevices.length} nhánh thiết bị và lịch sử bảo trì
+                    </span>
+                    {isStaff && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setShowAddRoomForm(v => !v);
+                          setRoomFormError('');
+                        }}
+                        className="gap-1.5 text-xs text-[#38bdf8] border-[#38bdf8]/40 hover:bg-[#38bdf8]/10 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus size={14} />
+                        {showAddRoomForm ? 'Đóng' : 'Thêm phòng mới'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
+
+                {showAddRoomForm && isStaff && (
+                  <form
+                    onSubmit={handleAddRoomSubmit}
+                    className="bg-[#1e293b]/90 border border-[#38bdf8]/30 rounded-xl p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-[#f8fafc]">Thêm phòng mới vào hệ thống</h3>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddRoomForm(false)}
+                        className="text-xs text-[#94a3b8] hover:text-[#f8fafc] cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                    {roomFormError && (
+                      <p className="text-xs text-rose-400">{roomFormError}</p>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                      <div>
+                        <label className="block text-xs text-[#94a3b8] mb-1">Số / Tên phòng *</label>
+                        <input
+                          type="text"
+                          required
+                          value={newRoomNumber}
+                          onChange={e => setNewRoomNumber(e.target.value)}
+                          placeholder="VD: 501"
+                          className="w-full rounded-lg bg-[#0f172a] border border-white/15 px-3 py-2 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#94a3b8] mb-1">Giá thuê mặc định (VNĐ)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="100000"
+                          value={newRoomPrice}
+                          onChange={e => setNewRoomPrice(e.target.value)}
+                          className="w-full rounded-lg bg-[#0f172a] border border-white/15 px-3 py-2 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8] tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#94a3b8] mb-1">Trạng thái</label>
+                        <select
+                          value={newRoomStatus}
+                          onChange={e => setNewRoomStatus(e.target.value as 'available' | 'occupied')}
+                          className="w-full rounded-lg bg-[#0f172a] border border-white/15 px-3 py-2 text-sm text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                        >
+                          <option value="available">Phòng trống</option>
+                          <option value="occupied">Đang có khách</option>
+                        </select>
+                      </div>
+                      <Button type="submit" size="sm" className="w-full cursor-pointer whitespace-nowrap">
+                        Lưu phòng mới
+                      </Button>
+                    </div>
+                  </form>
+                )}
 
                 {filteredRooms.length === 0 ? (
                   <Card className="border-white/10">
@@ -842,26 +1051,39 @@ export function Maintenance() {
                         l => l.status === 'monitoring' || l.status === 'recheck_needed'
                       );
                       const tenant = tenants.find(t => t.roomId === room.id);
-                      const devicesWithLogs = MAINTENANCE_DEVICES.map(dev => ({
+                      const devicesWithLogs = maintenanceDevices.map(dev => ({
                         ...dev,
                         count: logsForRoom.filter(l => l.deviceCategory === dev.id).length,
                       })).filter(d => d.count > 0);
                       const roomCost = logsForRoom.reduce((sum, l) => sum + (Number(l.cost) || 0), 0);
 
                       return (
-                        <button
+                        <div
                           key={room.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => openRoomDetail(room.id, 'all')}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openRoomDetail(room.id, 'all');
+                            }
+                          }}
                           className="text-left group bg-[#1e293b]/80 hover:bg-[#1e293b] border border-white/10 hover:border-[#38bdf8]/50 rounded-xl p-5 transition-all flex flex-col justify-between gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8] cursor-pointer"
                         >
                           <div className="space-y-3 w-full">
                             {/* Card Header */}
                             <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <div className="flex items-center gap-2.5">
-                                  <span className="text-lg font-bold text-[#f8fafc] group-hover:text-[#38bdf8] transition-colors">
-                                    Phòng {room.number}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-lg font-bold text-[#f8fafc] group-hover:text-[#38bdf8] transition-colors inline-flex items-center gap-1">
+                                    <span>Phòng</span>
+                                    <EditableText
+                                      value={room.number}
+                                      onSave={val => updateRoom(room.id, { number: val })}
+                                      canEdit={isStaff}
+                                      editTooltip="Đổi tên/số phòng"
+                                    />
                                   </span>
                                   {attentionLogs.length > 0 && (
                                     <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md">
@@ -874,10 +1096,19 @@ export function Maintenance() {
                                   {tenant ? `Khách: ${tenant.name}` : room.status === 'occupied' ? 'Đang có khách' : 'Phòng trống'}
                                 </p>
                               </div>
-                              <ChevronRight
-                                size={18}
-                                className="text-[#64748b] group-hover:text-[#38bdf8] group-hover:translate-x-0.5 transition-all shrink-0 mt-1"
-                              />
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isStaff && (
+                                  <InlineDeleteControl
+                                    onConfirm={() => deleteRoom(room.id)}
+                                    title={`Xóa phòng ${room.number}`}
+                                    size="xs"
+                                  />
+                                )}
+                                <ChevronRight
+                                  size={18}
+                                  className="text-[#64748b] group-hover:text-[#38bdf8] group-hover:translate-x-0.5 transition-all shrink-0"
+                                />
+                              </div>
                             </div>
 
                             {/* Unboxed Metadata Line */}
@@ -886,7 +1117,7 @@ export function Maintenance() {
                                 {logsForRoom.length} lượt bảo trì
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span>{devicesWithLogs.length}/8 thiết bị có lịch sử</span>
+                              <span>{devicesWithLogs.length}/{maintenanceDevices.length} thiết bị có lịch sử</span>
                               {roomCost > 0 && (
                                 <>
                                   <span aria-hidden="true">·</span>
@@ -901,7 +1132,7 @@ export function Maintenance() {
                                 <div className="space-y-1">
                                   <div className="flex items-center justify-between text-xs">
                                     <span className="font-medium text-[#38bdf8]">
-                                      Gần nhất: {getDeviceLabel(latestLog.deviceCategory)}
+                                      Gần nhất: {resolveDeviceLabel(latestLog.deviceCategory)}
                                     </span>
                                     <span className="font-mono tabular-nums text-[#94a3b8]">
                                       {formatDate(latestLog.performedDate)}
@@ -913,7 +1144,7 @@ export function Maintenance() {
                                 </div>
                               ) : (
                                 <p className="text-xs text-[#64748b] italic">
-                                  Chưa có lịch sử bảo trì nào. Bấm để xem 8 nhánh thiết bị.
+                                  Chưa có lịch sử bảo trì nào. Bấm để xem {maintenanceDevices.length} nhánh thiết bị.
                                 </p>
                               )}
                             </div>
@@ -931,10 +1162,10 @@ export function Maintenance() {
                                 </React.Fragment>
                               ))
                             ) : (
-                              <span>8 nhánh thiết bị sẵn sàng theo dõi</span>
+                              <span>{maintenanceDevices.length} nhánh thiết bị sẵn sàng theo dõi</span>
                             )}
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1004,20 +1235,29 @@ export function Maintenance() {
 
               {/* Hierarchical 2-Column Workspace */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* LEFT COLUMN: 8 DEVICE BRANCHES */}
+                {/* LEFT COLUMN: DEVICE BRANCHES */}
                 <div className="lg:col-span-4 bg-[#1e293b]/80 border border-white/10 rounded-xl overflow-hidden">
-                  <div className="px-4 py-3.5 border-b border-white/10 bg-[#0f172a]/50 flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-[#f8fafc]">
-                      8 Nhánh thiết bị · Phòng {selectedRoom.number}
+                  <div className="px-4 py-3.5 border-b border-white/10 bg-[#0f172a]/50 flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[#f8fafc] flex items-center gap-1.5 min-w-0">
+                      <EditableText
+                        value={getUiTitle('maintenance.branchesTitle', 'Nhánh thiết bị')}
+                        onSave={val => updateUiTitle('maintenance.branchesTitle', val)}
+                        canEdit={isStaff}
+                        editTooltip="Đổi tiêu đề nhánh thiết bị"
+                      />
+                      <span className="text-[#94a3b8] font-normal shrink-0">· P.{selectedRoom.number}</span>
                     </h2>
-                    <span className="text-xs text-[#94a3b8] tabular-nums">{roomLogs.length} bản ghi</span>
+                    <span className="text-xs text-[#94a3b8] tabular-nums shrink-0">{roomLogs.length} bản ghi</span>
                   </div>
 
                   <div className="p-2 space-y-1">
                     {/* All Devices Node */}
                     <button
                       type="button"
-                      onClick={() => setSelectedDevice('all')}
+                      onClick={() => {
+                        setSelectedDevice('all');
+                        setSelectedLogIds([]);
+                      }}
                       className={cn(
                         'w-full text-left px-3 py-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 cursor-pointer',
                         selectedDevice === 'all'
@@ -1042,9 +1282,9 @@ export function Maintenance() {
 
                     <div className="my-1.5 border-t border-white/5" />
 
-                    {/* Exact 8 Mandatory Device Branches */}
-                    {MAINTENANCE_DEVICES.map((device, index) => {
-                      const Icon = DEVICE_ICONS[device.id];
+                    {/* Device Branches (8 defaults + custom branches) */}
+                    {maintenanceDevices.map((device, index) => {
+                      const Icon = getDeviceIcon(device.id, maintenanceDevices);
                       const devLogs = roomLogs.filter(l => l.deviceCategory === device.id);
                       const latest = devLogs[0] || null;
                       const needsAttention = devLogs.some(
@@ -1053,18 +1293,29 @@ export function Maintenance() {
                       const isActive = selectedDevice === device.id;
 
                       return (
-                        <button
+                        <div
                           key={device.id}
-                          type="button"
-                          onClick={() => setSelectedDevice(device.id)}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            setSelectedDevice(device.id);
+                            setSelectedLogIds([]);
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedDevice(device.id);
+                              setSelectedLogIds([]);
+                            }
+                          }}
                           className={cn(
-                            'w-full text-left px-3 py-2.5 rounded-lg border transition-colors flex items-start justify-between gap-2 cursor-pointer',
+                            'w-full text-left px-3 py-2.5 rounded-lg border transition-colors flex items-start justify-between gap-2 cursor-pointer group/branch',
                             isActive
                               ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#f8fafc]'
                               : 'bg-transparent border-transparent text-[#cbd5e1] hover:bg-white/5'
                           )}
                         >
-                          <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             <Icon
                               size={16}
                               className={cn(
@@ -1072,11 +1323,21 @@ export function Maintenance() {
                                 isActive ? 'text-[#38bdf8]' : devLogs.length > 0 ? 'text-[#cbd5e1]' : 'text-[#64748b]'
                               )}
                             />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium truncate">
-                                  {index + 1}. {device.label}
-                                </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-[#64748b] tabular-nums shrink-0">{index + 1}.</span>
+                                <EditableText
+                                  value={device.label}
+                                  onSave={label =>
+                                    updateMaintenanceDevice(device.id, {
+                                      label,
+                                      aliases: Array.from(new Set([...(device.aliases || []), label])),
+                                    })
+                                  }
+                                  canEdit={isStaff}
+                                  editTooltip="Đổi tên nhánh thiết bị"
+                                  className="text-sm font-medium"
+                                />
                                 {needsAttention && (
                                   <AlertTriangle size={12} className="text-amber-400 shrink-0" />
                                 )}
@@ -1091,21 +1352,87 @@ export function Maintenance() {
                             </div>
                           </div>
 
-                          <span
-                            className={cn(
-                              'text-xs font-mono tabular-nums px-2 py-0.5 rounded shrink-0',
-                              devLogs.length > 0
-                                ? isActive
-                                  ? 'bg-[#38bdf8] text-[#0f172a] font-bold'
-                                  : 'bg-[#0f172a]/80 text-[#f8fafc]'
-                                : 'text-[#64748b]'
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isStaff && maintenanceDevices.length > 1 && (
+                              <div className="opacity-70 sm:opacity-0 sm:group-hover/branch:opacity-100 transition-opacity">
+                                <InlineDeleteControl
+                                  onConfirm={async () => {
+                                    await deleteMaintenanceDevice(device.id);
+                                    if (selectedDevice === device.id) setSelectedDevice('all');
+                                  }}
+                                  title={`Xóa nhánh ${device.label}`}
+                                  size="xs"
+                                />
+                              </div>
                             )}
-                          >
-                            {devLogs.length}
-                          </span>
-                        </button>
+                            <span
+                              className={cn(
+                                'text-xs font-mono tabular-nums px-2 py-0.5 rounded shrink-0',
+                                devLogs.length > 0
+                                  ? isActive
+                                    ? 'bg-[#38bdf8] text-[#0f172a] font-bold'
+                                    : 'bg-[#0f172a]/80 text-[#f8fafc]'
+                                  : 'text-[#64748b]'
+                              )}
+                            >
+                              {devLogs.length}
+                            </span>
+                          </div>
+                        </div>
                       );
                     })}
+
+                    {/* Add New Device Branch */}
+                    {isStaff && (
+                      <div className="pt-2 mt-2 border-t border-white/10">
+                        {showAddDeviceForm ? (
+                          <form onSubmit={handleAddDeviceSubmit} className="p-2.5 rounded-lg bg-[#0f172a]/80 border border-[#38bdf8]/30 space-y-2">
+                            <input
+                              type="text"
+                              required
+                              value={newDeviceLabel}
+                              onChange={e => setNewDeviceLabel(e.target.value)}
+                              placeholder="Tên nhánh thiết bị mới..."
+                              className="w-full px-2.5 py-1.5 rounded bg-[#1e293b] border border-white/15 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                            />
+                            <select
+                              value={newDeviceIconKey}
+                              onChange={e => setNewDeviceIconKey(e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded bg-[#1e293b] border border-white/15 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
+                            >
+                              {ICON_KEY_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>
+                                  Biểu tượng: {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex items-center gap-2">
+                              <Button type="submit" size="sm" className="flex-1 text-xs py-1.5 cursor-pointer">
+                                Lưu nhánh
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setShowAddDeviceForm(false)}
+                                className="text-xs py-1.5 cursor-pointer"
+                              >
+                                Hủy
+                              </Button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowAddDeviceForm(true)}
+                            className="w-full px-3 py-2 rounded-lg border border-dashed border-white/15 hover:border-[#38bdf8]/50 text-xs font-medium text-[#38bdf8] hover:bg-[#38bdf8]/5 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Plus size={14} />
+                            Thêm nhánh thiết bị
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1119,18 +1446,18 @@ export function Maintenance() {
                           {selectedDevice === 'all' ? (
                             <Building2 size={20} />
                           ) : (
-                            React.createElement(DEVICE_ICONS[selectedDevice], { size: 20 })
+                            React.createElement(getDeviceIcon(selectedDevice, maintenanceDevices), { size: 20 })
                           )}
                         </div>
                         <div>
                           <h2 className="text-lg font-bold text-[#f8fafc]">
                             {selectedDevice === 'all'
                               ? `Tất cả thiết bị — Phòng ${selectedRoom.number}`
-                              : `${getDeviceLabel(selectedDevice)} — Phòng ${selectedRoom.number}`}
+                              : `${resolveDeviceLabel(selectedDevice)} — Phòng ${selectedRoom.number}`}
                           </h2>
                           <p className="text-xs text-[#94a3b8] mt-0.5">
                             {branchLogs.length > 0 && selectedDevice !== 'all'
-                              ? `${getDeviceLabel(selectedDevice)} - Phòng ${selectedRoom.number}: Đã từng ${getTaskTypeLabel(branchLogs[0].taskType).toLowerCase()} vào ngày ${formatDate(branchLogs[0].performedDate)}.`
+                              ? `${resolveDeviceLabel(selectedDevice)} - Phòng ${selectedRoom.number}: Đã từng ${getTaskTypeLabel(branchLogs[0].taskType).toLowerCase()} vào ngày ${formatDate(branchLogs[0].performedDate)}.`
                               : `Hiển thị ${branchLogs.length} bản ghi lịch sử, sắp xếp mới nhất lên trước.`}
                           </p>
                         </div>
@@ -1143,7 +1470,9 @@ export function Maintenance() {
                           onClick={() =>
                             openCreateModal(
                               selectedRoom.id,
-                              selectedDevice !== 'all' ? selectedDevice : 'air_conditioner'
+                              selectedDevice !== 'all'
+                                ? selectedDevice
+                                : maintenanceDevices[0]?.id || 'air_conditioner'
                             )
                           }
                           className="gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
@@ -1151,7 +1480,7 @@ export function Maintenance() {
                           <Plus size={15} />
                           {selectedDevice === 'all'
                             ? `Thêm bảo trì P.${selectedRoom.number}`
-                            : `Thêm lịch sử ${getDeviceLabel(selectedDevice)}`}
+                            : `Thêm lịch sử ${resolveDeviceLabel(selectedDevice)}`}
                         </Button>
                       )}
                     </div>
@@ -1196,6 +1525,21 @@ export function Maintenance() {
                     </div>
                   </div>
 
+                  {/* Multi-Select Batch Action Bar */}
+                  {isStaff && (
+                    <BatchActionBar
+                      selectedCount={selectedLogIds.length}
+                      totalCount={branchLogs.length}
+                      onSelectAll={() => setSelectedLogIds(branchLogs.map(l => l.id))}
+                      onClearSelection={() => setSelectedLogIds([])}
+                      onDeleteSelected={async () => {
+                        await deleteMaintenanceLogsBatch(selectedLogIds);
+                        setSelectedLogIds([]);
+                      }}
+                      itemLabel="lịch sử bảo trì"
+                    />
+                  )}
+
                   {/* Chronological History List */}
                   {branchLogs.length === 0 ? (
                     <div className="bg-[#1e293b]/60 border border-dashed border-white/15 rounded-xl p-10 text-center space-y-3">
@@ -1205,7 +1549,7 @@ export function Maintenance() {
                           Chưa có lịch sử bảo trì cho{' '}
                           {selectedDevice === 'all'
                             ? `Phòng ${selectedRoom.number}`
-                            : `${getDeviceLabel(selectedDevice)} tại Phòng ${selectedRoom.number}`}
+                            : `${resolveDeviceLabel(selectedDevice)} tại Phòng ${selectedRoom.number}`}
                         </p>
                         <p className="text-xs text-[#94a3b8]">
                           Mọi lần vệ sinh, sửa chữa sự cố hoặc thay linh kiện sẽ được lưu lại tại đây để tiện tra cứu.
@@ -1218,7 +1562,9 @@ export function Maintenance() {
                           onClick={() =>
                             openCreateModal(
                               selectedRoom.id,
-                              selectedDevice !== 'all' ? selectedDevice : 'air_conditioner'
+                              selectedDevice !== 'all'
+                                ? selectedDevice
+                                : maintenanceDevices[0]?.id || 'air_conditioner'
                             )
                           }
                           className="gap-1.5 cursor-pointer"
@@ -1231,22 +1577,41 @@ export function Maintenance() {
                   ) : (
                     <div className="space-y-3">
                       {branchLogs.map(log => {
-                        const DevIcon = DEVICE_ICONS[log.deviceCategory];
+                        const DevIcon = getDeviceIcon(log.deviceCategory, maintenanceDevices);
                         const statusInfo = STATUS_STYLES[log.status];
                         const StatusIcon = statusInfo.Icon;
                         const isConfirmingDelete = confirmDeleteLogId === log.id;
+                        const isChecked = selectedLogIds.includes(log.id);
 
                         return (
                           <div
                             key={log.id}
-                            className="bg-[#1e293b]/80 border border-white/10 rounded-xl p-5 space-y-3.5 transition-colors hover:border-white/20"
+                            className={cn(
+                              'bg-[#1e293b]/80 border rounded-xl p-5 space-y-3.5 transition-colors',
+                              isChecked ? 'border-[#38bdf8]/60 bg-[#38bdf8]/5' : 'border-white/10 hover:border-white/20'
+                            )}
                           >
-                            {/* Top Row: Device + Room + Task Type + Date + Status */}
+                            {/* Top Row: Checkbox + Device + Room + Task Type + Date + Status */}
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-white/5 pb-3">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
+                                {isStaff && (
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() =>
+                                      setSelectedLogIds(prev =>
+                                        prev.includes(log.id)
+                                          ? prev.filter(id => id !== log.id)
+                                          : [...prev, log.id]
+                                      )
+                                    }
+                                    aria-label={`Chọn bản ghi ${resolveDeviceLabel(log.deviceCategory)}`}
+                                    className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] focus:ring-[#38bdf8] cursor-pointer shrink-0"
+                                  />
+                                )}
                                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#f8fafc] text-sm">
                                   <DevIcon size={15} className="text-[#38bdf8]" />
-                                  {getDeviceLabel(log.deviceCategory)}
+                                  {resolveDeviceLabel(log.deviceCategory)}
                                 </span>
                                 <span aria-hidden="true" className="text-[#64748b]">·</span>
                                 <span className="text-[#cbd5e1] font-medium">Phòng {log.roomNumber}</span>
@@ -1368,7 +1733,14 @@ export function Maintenance() {
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
-              <h2 className="text-lg font-bold text-[#f8fafc]">Yêu cầu & Lệnh sửa chữa sự cố</h2>
+              <h2 className="text-lg font-bold text-[#f8fafc]">
+                <EditableText
+                  value={getUiTitle('maintenance.issuesTitle', 'Yêu cầu & Lệnh sửa chữa sự cố')}
+                  onSave={val => updateUiTitle('maintenance.issuesTitle', val)}
+                  canEdit={isStaff}
+                  editTooltip="Đổi tiêu đề mục sự cố"
+                />
+              </h2>
               <p className="text-xs text-[#94a3b8]">
                 Tiếp nhận báo hỏng từ khách thuê hoặc tạo lệnh giao việc sửa chữa nhanh
               </p>
@@ -1743,7 +2115,7 @@ export function Maintenance() {
                     className="w-full rounded-lg bg-[#1e293b] border border-white/15 text-sm text-[#f8fafc] p-2.5 focus:outline-none focus:border-[#38bdf8]"
                     required
                   >
-                    {MAINTENANCE_DEVICES.map(dev => (
+                    {maintenanceDevices.map(dev => (
                       <option key={dev.id} value={dev.id}>
                         {dev.label}
                       </option>
