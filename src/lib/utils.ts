@@ -290,13 +290,49 @@ export interface DailyChecklistItem {
   createdAt?: string;
 }
 
+export type RoomCleaningStepKey =
+  | 'acFilter'
+  | 'bathroomDrain'
+  | 'ceilingFan'
+  | 'kitchenStove'
+  | 'kitchenFridge'
+  | 'kitchenMicrowave'
+  | 'kitchenHood'
+  | 'kitchenOther';
+
 export interface RoomCleaningTaskCheck {
   acFilter: boolean;
   bathroomDrain: boolean;
   ceilingFan: boolean;
+  kitchenStove?: boolean;
+  kitchenFridge?: boolean;
+  kitchenMicrowave?: boolean;
+  kitchenHood?: boolean;
+  kitchenOther?: boolean;
   completedAt?: string;
   completedBy?: string;
   note?: string;
+  hasIssue?: boolean;
+}
+
+export const ROOM_CLEANING_STEPS: {
+  key: RoomCleaningStepKey;
+  category: 'cleaning' | 'kitchen';
+  label: string;
+}[] = [
+  { key: 'acFilter', category: 'cleaning', label: 'Vệ sinh lưới lọc điều hòa (máy lạnh)' },
+  { key: 'bathroomDrain', category: 'cleaning', label: 'Vệ sinh cống thoát nước nhà vệ sinh' },
+  { key: 'ceilingFan', category: 'cleaning', label: 'Vệ sinh quạt trần' },
+  { key: 'kitchenStove', category: 'kitchen', label: 'Kiểm tra tình trạng bếp từ' },
+  { key: 'kitchenFridge', category: 'kitchen', label: 'Kiểm tra tình trạng tủ lạnh' },
+  { key: 'kitchenMicrowave', category: 'kitchen', label: 'Kiểm tra tình trạng lò vi sóng' },
+  { key: 'kitchenHood', category: 'kitchen', label: 'Kiểm tra tình trạng hút mùi' },
+  { key: 'kitchenOther', category: 'kitchen', label: 'Kiểm tra thiết bị bếp khác (ấm siêu tốc, vòi rửa...)' },
+];
+
+export function countRoomCleaningStepsDone(check?: RoomCleaningTaskCheck | null): number {
+  if (!check) return 0;
+  return ROOM_CLEANING_STEPS.reduce((sum, s) => sum + (check[s.key] ? 1 : 0), 0);
 }
 
 export interface DailyChecklistState {

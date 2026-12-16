@@ -4,7 +4,7 @@ import { useAppContext } from '../lib/context';
 import { Card, CardContent, CardHeader, Badge, Button } from './ui';
 import { Users, Home, AlertCircle, DollarSign, Wrench, Calendar, CheckCircle, Sparkles, BarChart as BarChartIcon, X, CheckCircle2, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
-import { cn, formatVND, formatDate } from '../lib/utils';
+import { cn, formatVND, formatDate, ROOM_CLEANING_STEPS, countRoomCleaningStepsDone } from '../lib/utils';
 
 export function Dashboard({ onNavigate }: { onNavigate?: (screen: string) => void } = {}) {
   const { user, role, rooms, tenants, issues, invoices, currentTenantId, expenses, checkMonthlyBilling, updateIssue, updateRoom, tasks, dailyChecklist, appName, customMonths, updateCustomMonth, updateTenant } = useAppContext();
@@ -135,13 +135,15 @@ export function Dashboard({ onNavigate }: { onNavigate?: (screen: string) => voi
     const todayCleaningRooms = rooms
       .filter(r => r.recurringCleaning?.daysOfWeek?.includes(todayDay))
       .sort((a, b) => a.number.localeCompare(b.number, 'vi', { numeric: true }));
-    const checklistItems = (dailyChecklist?.items || []).filter(i => i.groupId !== 'cleaning_devices');
+    const checklistItems = (dailyChecklist?.items || []).filter(
+      i => i.groupId !== 'cleaning_devices' && i.groupId !== 'kitchen_check'
+    );
     const roomChecks = dailyChecklist?.roomCleaningChecks || {};
-    const roomStepsTotal = todayCleaningRooms.length * 3;
-    const roomStepsDone = todayCleaningRooms.reduce((acc, r) => {
-      const c = roomChecks[r.id];
-      return acc + (c?.acFilter ? 1 : 0) + (c?.bathroomDrain ? 1 : 0) + (c?.ceilingFan ? 1 : 0);
-    }, 0);
+    const roomStepsTotal = todayCleaningRooms.length * ROOM_CLEANING_STEPS.length;
+    const roomStepsDone = todayCleaningRooms.reduce(
+      (acc, r) => acc + countRoomCleaningStepsDone(roomChecks[r.id]),
+      0
+    );
     const totalDailySteps = roomStepsTotal + checklistItems.length;
     const doneDailySteps = roomStepsDone + checklistItems.filter(i => i.isCompleted).length;
     const dailyPct = totalDailySteps > 0 ? Math.round((doneDailySteps / totalDailySteps) * 100) : 0;

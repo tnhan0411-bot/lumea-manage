@@ -4,7 +4,7 @@ import { getFirestore, initializeFirestore, persistentLocalCache, persistentMult
 import firebaseConfig from '../../firebase-applet-config.json';
 import { 
   Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog, PaymentMethod,
-  DailyChecklistItem, DailyChecklistState, RoomCleaningTaskCheck,
+  DailyChecklistItem, DailyChecklistState, RoomCleaningTaskCheck, RoomCleaningStepKey, ROOM_CLEANING_STEPS,
   INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS, INITIAL_DAILY_CHECKLIST,
   calculateRentForMonth
 } from './utils';
@@ -80,9 +80,9 @@ interface AppState {
   updateDailyChecklistItem: (id: string, updates: Partial<DailyChecklistItem>) => Promise<void>;
   addDailyChecklistItem: (item: DailyChecklistItem) => Promise<void>;
   deleteDailyChecklistItem: (id: string) => Promise<void>;
-  toggleRoomCleaningStep: (roomId: string, step: 'acFilter' | 'bathroomDrain' | 'ceilingFan') => Promise<void>;
+  toggleRoomCleaningStep: (roomId: string, step: RoomCleaningStepKey) => Promise<void>;
   completeAllRoomCleaningSteps: (roomId: string) => Promise<void>;
-  updateRoomCleaningNote: (roomId: string, note: string) => Promise<void>;
+  updateRoomCleaningNote: (roomId: string, note: string, hasIssue?: boolean) => Promise<void>;
   toggleExtraCleaningRoom: (roomId: string) => Promise<void>;
   resetDailyChecklist: (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => Promise<void>;
   checkMonthlyBilling: () => { pendingRooms: Room[], generateAll: () => void };
@@ -767,20 +767,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleRoomCleaningStep = async (
     roomId: string,
-    step: 'acFilter' | 'bathroomDrain' | 'ceilingFan'
+    step: RoomCleaningStepKey
   ) => {
     const nowIso = new Date().toISOString();
     const checks = dailyChecklist.roomCleaningChecks || {};
-    const prev: RoomCleaningTaskCheck = checks[roomId] || {
+    const prev: RoomCleaningTaskCheck = {
       acFilter: false,
       bathroomDrain: false,
       ceilingFan: false,
+      kitchenStove: false,
+      kitchenFridge: false,
+      kitchenMicrowave: false,
+      kitchenHood: false,
+      kitchenOther: false,
+      ...(checks[roomId] || {}),
     };
     const updated: RoomCleaningTaskCheck = {
       ...prev,
       [step]: !prev[step],
     };
-    const allDone = updated.acFilter && updated.bathroomDrain && updated.ceilingFan;
+    const allDone = ROOM_CLEANING_STEPS.every(s => Boolean(updated[s.key]));
     updated.completedAt = allDone ? nowIso : undefined;
     updated.completedBy = allDone ? user?.name || 'Kỹ thuật viên' : undefined;
 
@@ -799,13 +805,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const nowIso = new Date().toISOString();
     const checks = dailyChecklist.roomCleaningChecks || {};
     const prev = checks[roomId];
-    const currentlyAllDone = Boolean(prev?.acFilter && prev?.bathroomDrain && prev?.ceilingFan);
+    const currentlyAllDone = ROOM_CLEANING_STEPS.every(s => Boolean(prev?.[s.key]));
     const nextDone = !currentlyAllDone;
     const updated: RoomCleaningTaskCheck = {
       ...prev,
       acFilter: nextDone,
       bathroomDrain: nextDone,
       ceilingFan: nextDone,
+      kitchenStove: nextDone,
+      kitchenFridge: nextDone,
+      kitchenMicrowave: nextDone,
+      kitchenHood: nextDone,
+      kitchenOther: nextDone,
       completedAt: nextDone ? nowIso : undefined,
       completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
     };
@@ -820,12 +831,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('dailyChecklist', nextState);
   };
 
-  const updateRoomCleaningNote = async (roomId: string, note: string) => {
+  const updateRoomCleaningNote = async (roomId: string, note: string, hasIssue?: boolean) => {
     const checks = dailyChecklist.roomCleaningChecks || {};
-    const prev: RoomCleaningTaskCheck = checks[roomId] || {
+    const prev: RoomCleaningTaskCheck = {
       acFilter: false,
       bathroomDrain: false,
       ceilingFan: false,
+      kitchenStove: false,
+      kitchenFridge: false,
+      kitchenMicrowave: false,
+      kitchenHood: false,
+      kitchenOther: false,
+      ...(checks[roomId] || {}),
     };
     const nextState: DailyChecklistState = {
       ...dailyChecklist,
@@ -834,6 +851,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         [roomId]: {
           ...prev,
           note: note.trim() || undefined,
+          hasIssue: hasIssue !== undefined ? hasIssue : prev.hasIssue,
         },
       },
     };

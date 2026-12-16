@@ -29,6 +29,8 @@ import {
   formatDate,
   Room,
   RoomCleaningTaskCheck,
+  ROOM_CLEANING_STEPS,
+  countRoomCleaningStepsDone,
 } from '../lib/utils';
 
 type StatusFilter = 'all' | 'pending' | 'completed';
@@ -41,15 +43,6 @@ const WEEKDAYS_META: { day: number; short: string; label: string }[] = [
   { day: 5, short: 'T6', label: 'Thứ Sáu' },
   { day: 6, short: 'T7', label: 'Thứ Bảy' },
   { day: 0, short: 'CN', label: 'Chủ Nhật' },
-];
-
-const ROOM_CLEANING_STEPS: {
-  key: 'acFilter' | 'bathroomDrain' | 'ceilingFan';
-  label: string;
-}[] = [
-  { key: 'acFilter', label: 'Vệ sinh lưới lọc điều hòa (máy lạnh)' },
-  { key: 'bathroomDrain', label: 'Vệ sinh cống thoát nước nhà vệ sinh' },
-  { key: 'ceilingFan', label: 'Vệ sinh quạt trần' },
 ];
 
 const COMMON_AREAS = [
@@ -155,9 +148,10 @@ export function DailyTechnicianChecklist() {
   const [tempNote, setTempNote] = useState('');
   const [tempHasIssue, setTempHasIssue] = useState(false);
 
-  // Room Note editor
+  // Room Note / Issue editor
   const [roomNoteId, setRoomNoteId] = useState<string | null>(null);
   const [tempRoomNote, setTempRoomNote] = useState('');
+  const [tempRoomHasIssue, setTempRoomHasIssue] = useState(false);
 
   // Reset confirmation modal
   const [showResetModal, setShowResetModal] = useState(false);
@@ -239,30 +233,27 @@ export function DailyTechnicianChecklist() {
   const isViewingTodaySchedule = selectedWeekday === todayDayOfWeek;
   const roomCleaningChecks = dailyChecklist?.roomCleaningChecks || {};
 
-  // Non-room checklist items (Kitchen, Daily/Evening, Periodic, Extra Today)
+  // Non-room checklist items (Daily/Evening, Periodic, Extra Today — room cleaning & kitchen checks live per room)
   const generalItems = useMemo(() => {
-    return (dailyChecklist?.items || []).filter(i => i.groupId !== 'cleaning_devices');
+    return (dailyChecklist?.items || []).filter(
+      i => i.groupId !== 'cleaning_devices' && i.groupId !== 'kitchen_check'
+    );
   }, [dailyChecklist?.items]);
 
-  // Overall Daily Stats combining today's weekly-schedule room tasks (3 steps/room) + general tasks
+  // Overall Daily Stats combining today's weekly-schedule room tasks (8 steps/room: 3 cleaning + 5 kitchen) + general tasks
   const stats = useMemo(() => {
     let roomStepsTotal = 0;
     let roomStepsDone = 0;
     let roomsCompletedCount = 0;
+    let roomIssueCount = 0;
 
     todayScheduledRooms.forEach(({ room }) => {
-      const check: RoomCleaningTaskCheck = roomCleaningChecks[room.id] || {
-        acFilter: false,
-        bathroomDrain: false,
-        ceilingFan: false,
-      };
-      roomStepsTotal += 3;
-      const doneForRoom =
-        (check.acFilter ? 1 : 0) +
-        (check.bathroomDrain ? 1 : 0) +
-        (check.ceilingFan ? 1 : 0);
+      const check = roomCleaningChecks[room.id];
+      roomStepsTotal += ROOM_CLEANING_STEPS.length;
+      const doneForRoom = countRoomCleaningStepsDone(check);
       roomStepsDone += doneForRoom;
-      if (doneForRoom === 3) roomsCompletedCount += 1;
+      if (doneForRoom === ROOM_CLEANING_STEPS.length) roomsCompletedCount += 1;
+      if (check?.hasIssue) roomIssueCount += 1;
     });
 
     const generalTotal = generalItems.length;
@@ -272,7 +263,7 @@ export function DailyTechnicianChecklist() {
     const completed = roomStepsDone + generalDone;
     const pending = Math.max(0, total - completed);
     const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-    const issueCount = generalItems.filter(i => i.hasIssue).length;
+    const issueCount = generalItems.filter(i => i.hasIssue).length + roomIssueCount;
     const extraCount = generalItems.filter(i => i.groupId === 'extra_today').length;
 
     return {
@@ -382,7 +373,10 @@ export function DailyTechnicianChecklist() {
     }
   };
 
-  const renderGroupCard = (groupId: Exclude<DailyChecklistGroupId, 'cleaning_devices'>, fullWidth = false) => {
+  const renderGroupCard = (
+    groupId: Exclude<DailyChecklistGroupId, 'cleaning_devices' | 'kitchen_check'>,
+    fullWidth = false
+  ) => {
     const groupMeta = DAILY_CHECKLIST_GROUPS.find(g => g.id === groupId);
     if (!groupMeta) return null;
 
@@ -550,7 +544,7 @@ export function DailyTechnicianChecklist() {
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 mt-2">
-                      {(groupId === 'kitchen_check' || groupId === 'daily_evening') && canTick && (
+                      {groupId === 'daily_evening' && canTick && (
                         <button
                           type="button"
                           onClick={() => handleOpenNoteEditor(item)}
@@ -654,8 +648,7 @@ export function DailyTechnicianChecklist() {
   const filteredViewedRooms = useMemo(() => {
     if (!isViewingTodaySchedule) return viewedScheduledRooms;
     return viewedScheduledRooms.filter(({ room }) => {
-      const check = roomCleaningChecks[room.id];
-      const allDone = Boolean(check?.acFilter && check?.bathroomDrain && check?.ceilingFan);
+      const allDone = countRoomCleaningStepsDone(roomCleaningChecks[room.id]) === ROOM_CLEANING_STEPS.length;
       if (statusFilter === 'pending') return !allDone;
       if (statusFilter === 'completed') return allDone;
       return true;
@@ -949,7 +942,7 @@ export function DailyTechnicianChecklist() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-semibold text-[#f8fafc]">
-                  Dọn phòng &amp; Thiết bị (Theo Danh mục Vệ sinh hàng tuần)
+                  Dọn phòng, Thiết bị &amp; Khu vực bếp (Theo Danh mục Vệ sinh hàng tuần)
                 </h2>
                 <span className="text-xs font-mono tabular-nums text-[#94a3b8]">
                   <span aria-hidden="true">· </span>
@@ -957,7 +950,7 @@ export function DailyTechnicianChecklist() {
                 </span>
               </div>
               <p className="text-xs text-[#94a3b8] mt-0.5">
-                Mỗi phòng đến lịch dọn đều có 3 đầu việc bắt buộc: lưới lọc điều hòa, cống thoát nước nhà vệ sinh và quạt trần.
+                Mỗi phòng đến lịch gồm 8 đầu việc: vệ sinh lọc điều hòa, cống thoát nước nhà vệ sinh, quạt trần và kiểm tra tình trạng tài sản khu vực bếp (bếp từ, tủ lạnh, lò vi sóng, hút mùi, thiết bị khác).
               </p>
             </div>
           </div>
@@ -1063,29 +1056,37 @@ export function DailyTechnicianChecklist() {
           </div>
         )}
 
-        {/* Per-Room 3-Step Cleaning Cards */}
+        {/* Per-Room 8-Step Cleaning & Kitchen Asset Inspection Cards */}
         <div className="p-4 sm:p-5">
           {filteredViewedRooms.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredViewedRooms.map(({ room, time, source }) => {
-                const check: RoomCleaningTaskCheck = roomCleaningChecks[room.id] || {
+                const check: RoomCleaningTaskCheck = {
                   acFilter: false,
                   bathroomDrain: false,
                   ceilingFan: false,
+                  kitchenStove: false,
+                  kitchenFridge: false,
+                  kitchenMicrowave: false,
+                  kitchenHood: false,
+                  kitchenOther: false,
+                  ...(roomCleaningChecks[room.id] || {}),
                 };
-                const doneCount =
-                  (check.acFilter ? 1 : 0) +
-                  (check.bathroomDrain ? 1 : 0) +
-                  (check.ceilingFan ? 1 : 0);
-                const allDone = doneCount === 3;
+                const doneCount = countRoomCleaningStepsDone(check);
+                const totalSteps = ROOM_CLEANING_STEPS.length;
+                const allDone = doneCount === totalSteps;
                 const isEditingRoomNote = roomNoteId === room.id;
+                const cleaningSteps = ROOM_CLEANING_STEPS.filter(s => s.category === 'cleaning');
+                const kitchenSteps = ROOM_CLEANING_STEPS.filter(s => s.category === 'kitchen');
 
                 return (
                   <div
                     key={room.id}
                     className={cn(
                       'rounded-xl border p-4 flex flex-col justify-between transition-colors',
-                      isViewingTodaySchedule && allDone
+                      isViewingTodaySchedule && check.hasIssue
+                        ? 'bg-rose-500/[0.04] border-rose-500/35'
+                        : isViewingTodaySchedule && allDone
                         ? 'bg-emerald-500/[0.06] border-emerald-500/30'
                         : 'bg-[#0f172a]/70 border-white/10'
                     )}
@@ -1110,11 +1111,11 @@ export function DailyTechnicianChecklist() {
                                 <span aria-hidden="true">·</span>
                                 <span
                                   className={cn(
-                                    'font-mono font-semibold',
+                                    'font-mono tabular-nums font-semibold',
                                     allDone ? 'text-emerald-400' : 'text-amber-400'
                                   )}
                                 >
-                                  {doneCount}/3 xong
+                                  {doneCount}/{totalSteps} xong
                                 </span>
                               </>
                             )}
@@ -1132,53 +1133,105 @@ export function DailyTechnicianChecklist() {
                                 : 'bg-[#1e293b] border-white/15 text-[#cbd5e1] hover:border-[#38bdf8] hover:text-[#38bdf8]'
                             )}
                           >
-                            {allDone ? 'Đã xong 3/3' : 'Tick xong hết'}
+                            {allDone ? `Đã xong ${totalSteps}/${totalSteps}` : 'Tick xong hết'}
                           </button>
                         )}
                       </div>
 
-                      {/* 3 Room Device Cleaning Checkboxes */}
-                      <div className="divide-y divide-white/5 mt-1">
-                        {ROOM_CLEANING_STEPS.map(step => {
-                          const checked = isViewingTodaySchedule ? check[step.key] : false;
-                          return (
-                            <button
-                              key={step.key}
-                              type="button"
-                              disabled={!isViewingTodaySchedule || !canTick}
-                              onClick={() => toggleRoomCleaningStep(room.id, step.key)}
-                              className={cn(
-                                'w-full py-2.5 flex items-center gap-3 text-left transition-colors min-h-[48px]',
-                                isViewingTodaySchedule && canTick
-                                  ? 'hover:bg-white/[0.02] cursor-pointer'
-                                  : 'opacity-70 cursor-default'
-                              )}
-                            >
-                              <span
+                      {/* Sub-group 1: Vệ sinh thiết bị phòng */}
+                      <div className="mt-3">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#38bdf8] pb-1">
+                          <Sparkles size={12} />
+                          <span>Vệ sinh thiết bị phòng</span>
+                        </div>
+                        <div className="divide-y divide-white/5">
+                          {cleaningSteps.map(step => {
+                            const checked = isViewingTodaySchedule ? Boolean(check[step.key]) : false;
+                            return (
+                              <button
+                                key={step.key}
+                                type="button"
+                                disabled={!isViewingTodaySchedule || !canTick}
+                                onClick={() => toggleRoomCleaningStep(room.id, step.key)}
                                 className={cn(
-                                  'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-colors',
-                                  checked
-                                    ? 'bg-emerald-500 border-emerald-400 text-[#0f172a]'
-                                    : 'bg-[#1e293b] border-white/20 text-transparent'
+                                  'w-full py-2 flex items-center gap-3 text-left transition-colors min-h-[44px]',
+                                  isViewingTodaySchedule && canTick
+                                    ? 'hover:bg-white/[0.02] cursor-pointer'
+                                    : 'opacity-70 cursor-default'
                                 )}
                               >
-                                <Check size={16} strokeWidth={3} />
-                              </span>
-                              <span
+                                <span
+                                  className={cn(
+                                    'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-colors',
+                                    checked
+                                      ? 'bg-emerald-500 border-emerald-400 text-[#0f172a]'
+                                      : 'bg-[#1e293b] border-white/20 text-transparent'
+                                  )}
+                                >
+                                  <Check size={15} strokeWidth={3} />
+                                </span>
+                                <span
+                                  className={cn(
+                                    'text-xs sm:text-[13px] leading-snug',
+                                    checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                  )}
+                                >
+                                  {step.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Sub-group 2: Kiểm tra tình trạng tài sản khu vực bếp */}
+                      <div className="mt-3 pt-3 border-t border-white/10">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 pb-1">
+                          <Utensils size={12} />
+                          <span>Kiểm tra tài sản khu vực bếp</span>
+                        </div>
+                        <div className="divide-y divide-white/5">
+                          {kitchenSteps.map(step => {
+                            const checked = isViewingTodaySchedule ? Boolean(check[step.key]) : false;
+                            return (
+                              <button
+                                key={step.key}
+                                type="button"
+                                disabled={!isViewingTodaySchedule || !canTick}
+                                onClick={() => toggleRoomCleaningStep(room.id, step.key)}
                                 className={cn(
-                                  'text-xs sm:text-sm leading-snug',
-                                  checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                  'w-full py-2 flex items-center gap-3 text-left transition-colors min-h-[44px]',
+                                  isViewingTodaySchedule && canTick
+                                    ? 'hover:bg-white/[0.02] cursor-pointer'
+                                    : 'opacity-70 cursor-default'
                                 )}
                               >
-                                {step.label}
-                              </span>
-                            </button>
-                          );
-                        })}
+                                <span
+                                  className={cn(
+                                    'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-colors',
+                                    checked
+                                      ? 'bg-emerald-500 border-emerald-400 text-[#0f172a]'
+                                      : 'bg-[#1e293b] border-white/20 text-transparent'
+                                  )}
+                                >
+                                  <Check size={15} strokeWidth={3} />
+                                </span>
+                                <span
+                                  className={cn(
+                                    'text-xs sm:text-[13px] leading-snug',
+                                    checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                  )}
+                                >
+                                  {step.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Completion timestamp & Room note */}
+                    {/* Completion timestamp & Room / Kitchen Note & Fault report */}
                     {isViewingTodaySchedule && (
                       <div className="pt-2.5 mt-2 border-t border-white/10 space-y-2">
                         {allDone && check.completedAt && (
@@ -1191,17 +1244,39 @@ export function DailyTechnicianChecklist() {
                           </div>
                         )}
 
-                        {check.note && !isEditingRoomNote && (
-                          <div className="text-xs text-amber-300">Ghi chú: {check.note}</div>
+                        {(check.note || check.hasIssue) && !isEditingRoomNote && (
+                          <div
+                            className={cn(
+                              'text-xs flex items-start gap-1.5',
+                              check.hasIssue ? 'text-rose-300' : 'text-amber-300'
+                            )}
+                          >
+                            {check.hasIssue && (
+                              <AlertTriangle size={13} className="text-rose-400 shrink-0 mt-0.5" />
+                            )}
+                            <span>
+                              {check.hasIssue ? 'Báo lỗi: ' : 'Ghi chú: '}
+                              {check.note || 'Thiết bị phòng / bếp cần kiểm tra sửa chữa'}
+                            </span>
+                          </div>
                         )}
 
                         {isEditingRoomNote ? (
-                          <div className="space-y-2">
+                          <div className="space-y-2 pt-1">
+                            <label className="flex items-center gap-2 text-xs text-rose-300 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={tempRoomHasIssue}
+                                onChange={e => setTempRoomHasIssue(e.target.checked)}
+                                className="rounded border-white/20 bg-[#1e293b] text-rose-500"
+                              />
+                              <span>Báo lỗi thiết bị phòng hoặc khu vực bếp</span>
+                            </label>
                             <input
                               type="text"
                               value={tempRoomNote}
                               onChange={e => setTempRoomNote(e.target.value)}
-                              placeholder="Ghi chú tình trạng máy lạnh / cống / quạt..."
+                              placeholder="VD: Bếp từ lỗi E2, hút mùi kêu to, lọc điều hòa bẩn..."
                               className="w-full bg-[#1e293b] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-[#f8fafc] focus:outline-none focus:border-[#38bdf8]"
                             />
                             <div className="flex justify-end gap-1.5">
@@ -1215,9 +1290,13 @@ export function DailyTechnicianChecklist() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await updateRoomCleaningNote(room.id, tempRoomNote);
+                                  await updateRoomCleaningNote(room.id, tempRoomNote, tempRoomHasIssue);
                                   setRoomNoteId(null);
-                                  showFeedback(`Đã lưu ghi chú cho Phòng ${room.number}.`);
+                                  showFeedback(
+                                    tempRoomHasIssue
+                                      ? `Đã ghi nhận báo lỗi thiết bị cho Phòng ${room.number}.`
+                                      : `Đã lưu ghi chú cho Phòng ${room.number}.`
+                                  );
                                 }}
                                 className="px-2.5 py-1 rounded bg-[#38bdf8] text-[#0f172a] text-xs font-semibold"
                               >
@@ -1233,11 +1312,17 @@ export function DailyTechnicianChecklist() {
                                 onClick={() => {
                                   setRoomNoteId(room.id);
                                   setTempRoomNote(check.note || '');
+                                  setTempRoomHasIssue(Boolean(check.hasIssue));
                                 }}
-                                className="text-[11px] text-[#94a3b8] hover:text-[#38bdf8] inline-flex items-center gap-1 py-1"
+                                className={cn(
+                                  'text-[11px] inline-flex items-center gap-1 py-1',
+                                  check.hasIssue
+                                    ? 'text-rose-300 hover:text-rose-200'
+                                    : 'text-[#94a3b8] hover:text-[#38bdf8]'
+                                )}
                               >
                                 <MessageSquarePlus size={12} />
-                                {check.note ? 'Sửa ghi chú phòng' : 'Thêm ghi chú phòng'}
+                                {check.note || check.hasIssue ? 'Sửa ghi chú / báo lỗi' : 'Ghi chú / báo lỗi'}
                               </button>
                               {source === 'extra' && (
                                 <button
@@ -1263,8 +1348,8 @@ export function DailyTechnicianChecklist() {
                 {viewedScheduledRooms.length === 0
                   ? `${WEEKDAYS_META.find(w => w.day === selectedWeekday)?.label} không có phòng nào trong danh mục vệ sinh hàng tuần.`
                   : statusFilter === 'pending'
-                  ? 'Tất cả các phòng hôm nay đều đã hoàn tất 3 hạng mục vệ sinh.'
-                  : 'Chưa có phòng nào hoàn tất đủ 3 hạng mục vệ sinh hôm nay.'}
+                  ? 'Tất cả các phòng hôm nay đều đã hoàn tất 8 hạng mục vệ sinh & kiểm tra bếp.'
+                  : 'Chưa có phòng nào hoàn tất đủ 8 hạng mục vệ sinh & kiểm tra bếp hôm nay.'}
               </p>
               {isViewingTodaySchedule && viewedScheduledRooms.length === 0 && canTick && (
                 <button
@@ -1280,12 +1365,11 @@ export function DailyTechnicianChecklist() {
         </div>
       </section>
 
-      {/* SECTION 2-5: GIAO THÊM TRONG NGÀY, BẾP, THƯỜNG NGÀY & CA TỐI, ĐỊNH KỲ */}
+      {/* SECTION 2-4: GIAO THÊM TRONG NGÀY, THƯỜNG NGÀY & CA TỐI, ĐỊNH KỲ */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         {renderGroupCard('extra_today', true)}
-        {renderGroupCard('kitchen_check')}
         {renderGroupCard('daily_evening')}
-        {renderGroupCard('periodic', true)}
+        {renderGroupCard('periodic')}
       </div>
 
       {/* Mobile Sticky Quick Action Bar (compact <= 10% viewport height) */}
