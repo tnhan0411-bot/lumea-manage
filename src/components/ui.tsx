@@ -397,3 +397,75 @@ export function BatchActionBar({
   );
 }
 
+export function ResponsiveTableContainer({
+  children,
+  className,
+  hint = 'Vuốt ngang để xem thêm cột',
+}: {
+  children: React.ReactNode;
+  className?: string;
+  hint?: string;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const updateScrollState = () => {
+      const { scrollLeft, scrollWidth, clientWidth } = el;
+      setCanScrollLeft(scrollLeft > 4);
+      setCanScrollRight(scrollWidth - clientWidth - scrollLeft > 4);
+    };
+
+    updateScrollState();
+    el.addEventListener('scroll', updateScrollState, { passive: true });
+    window.addEventListener('resize', updateScrollState);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScrollState);
+      observer.observe(el);
+      if (el.firstElementChild) {
+        observer.observe(el.firstElementChild);
+      }
+    }
+
+    return () => {
+      el.removeEventListener('scroll', updateScrollState);
+      window.removeEventListener('resize', updateScrollState);
+      observer?.disconnect();
+    };
+  }, [children]);
+
+  const hasHorizontalOverflow = canScrollLeft || canScrollRight;
+
+  return (
+    <div className={cn("relative", className)}>
+      {hasHorizontalOverflow && (
+        <div className="md:hidden flex items-center justify-between px-3 py-1.5 bg-[#0f172a]/90 border-b border-white/10 text-[11px] font-medium text-[#38bdf8]">
+          <span>{canScrollLeft ? '← Vuốt lại' : 'Cột đầu đã cố định'}</span>
+          <span>{canScrollRight ? `${hint} →` : 'Đã xem hết cột'}</span>
+        </div>
+      )}
+      <div className="relative">
+        <div
+          ref={scrollRef}
+          className="overflow-x-auto touch-scroll-x w-full"
+        >
+          {children}
+        </div>
+        {canScrollRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-0 bottom-0 w-7 bg-gradient-to-l from-[#0f172a]/90 via-[#0f172a]/45 to-transparent z-30"
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+

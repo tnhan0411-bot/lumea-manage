@@ -197,6 +197,7 @@ export function Maintenance() {
     updateUiTitle,
   } = useAppContext();
 
+  const isLandlord = role === 'landlord';
   const isStaff = role === 'landlord' || role === 'technician';
 
   // Primary navigation tabs: hierarchical device maintenance vs tenant/staff repair issues
@@ -602,7 +603,7 @@ export function Maintenance() {
                 <EditableText
                   value={selectedRoom.number}
                   onSave={val => updateRoom(selectedRoom.id, { number: val })}
-                  canEdit={isStaff}
+                  canEdit={isLandlord}
                   editTooltip="Đổi số/tên phòng"
                 />
               </span>
@@ -610,7 +611,7 @@ export function Maintenance() {
               <EditableText
                 value={getUiTitle('maintenance.title', 'Quản lý Bảo trì Thiết bị')}
                 onSave={val => updateUiTitle('maintenance.title', val)}
-                canEdit={isStaff}
+                canEdit={isLandlord}
                 editTooltip="Đổi tiêu đề trang Bảo trì"
               />
             )}
@@ -627,7 +628,7 @@ export function Maintenance() {
                   'Tra cứu nhanh lịch sử bảo trì theo từng phòng, phân nhánh nhóm thiết bị và ghi nhận xử lý sự cố.'
                 )}
                 onSave={val => updateUiTitle('maintenance.subtitle', val)}
-                canEdit={isStaff}
+                canEdit={isLandlord}
                 editTooltip="Chỉnh sửa mô tả"
               />
             )}
@@ -675,7 +676,7 @@ export function Maintenance() {
             </button>
           </div>
 
-          {activeTab === 'devices' && isStaff && (
+          {activeTab === 'devices' && isLandlord && (
             <Button
               type="button"
               onClick={() =>
@@ -947,7 +948,7 @@ export function Maintenance() {
                       <EditableText
                         value={getUiTitle('maintenance.roomsTitle', 'Danh sách phòng')}
                         onSave={val => updateUiTitle('maintenance.roomsTitle', val)}
-                        canEdit={isStaff}
+                        canEdit={isLandlord}
                         editTooltip="Đổi tiêu đề danh sách phòng"
                       />
                       <span className="text-[#94a3b8] font-normal tabular-nums">({filteredRooms.length})</span>
@@ -958,7 +959,7 @@ export function Maintenance() {
                     <span className="text-xs text-[#94a3b8] hidden sm:inline">
                       Chọn một phòng để xem {maintenanceDevices.length} nhánh thiết bị và lịch sử bảo trì
                     </span>
-                    {isStaff && (
+                    {isLandlord && (
                       <Button
                         type="button"
                         variant="outline"
@@ -976,7 +977,7 @@ export function Maintenance() {
                   </div>
                 </div>
 
-                {showAddRoomForm && isStaff && (
+                {showAddRoomForm && isLandlord && (
                   <form
                     onSubmit={handleAddRoomSubmit}
                     className="bg-[#1e293b]/90 border border-[#38bdf8]/30 rounded-xl p-4 space-y-3"
@@ -1081,7 +1082,7 @@ export function Maintenance() {
                                     <EditableText
                                       value={room.number}
                                       onSave={val => updateRoom(room.id, { number: val })}
-                                      canEdit={isStaff}
+                                      canEdit={isLandlord}
                                       editTooltip="Đổi tên/số phòng"
                                     />
                                   </span>
@@ -1097,7 +1098,7 @@ export function Maintenance() {
                                 </p>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
-                                {isStaff && (
+                                {isLandlord && (
                                   <InlineDeleteControl
                                     onConfirm={() => deleteRoom(room.id)}
                                     title={`Xóa phòng ${room.number}`}
@@ -1242,7 +1243,7 @@ export function Maintenance() {
                       <EditableText
                         value={getUiTitle('maintenance.branchesTitle', 'Nhánh thiết bị')}
                         onSave={val => updateUiTitle('maintenance.branchesTitle', val)}
-                        canEdit={isStaff}
+                        canEdit={isLandlord}
                         editTooltip="Đổi tiêu đề nhánh thiết bị"
                       />
                       <span className="text-[#94a3b8] font-normal shrink-0">· P.{selectedRoom.number}</span>
@@ -1334,7 +1335,7 @@ export function Maintenance() {
                                       aliases: Array.from(new Set([...(device.aliases || []), label])),
                                     })
                                   }
-                                  canEdit={isStaff}
+                                  canEdit={isLandlord}
                                   editTooltip="Đổi tên nhánh thiết bị"
                                   className="text-sm font-medium"
                                 />
@@ -1353,7 +1354,7 @@ export function Maintenance() {
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {isStaff && maintenanceDevices.length > 1 && (
+                            {isLandlord && maintenanceDevices.length > 1 && (
                               <div className="opacity-70 sm:opacity-0 sm:group-hover/branch:opacity-100 transition-opacity">
                                 <InlineDeleteControl
                                   onConfirm={async () => {
@@ -1383,7 +1384,7 @@ export function Maintenance() {
                     })}
 
                     {/* Add New Device Branch */}
-                    {isStaff && (
+                    {isLandlord && (
                       <div className="pt-2 mt-2 border-t border-white/10">
                         {showAddDeviceForm ? (
                           <form onSubmit={handleAddDeviceSubmit} className="p-2.5 rounded-lg bg-[#0f172a]/80 border border-[#38bdf8]/30 space-y-2">
@@ -1463,7 +1464,7 @@ export function Maintenance() {
                         </div>
                       </div>
 
-                      {isStaff && (
+                      {isLandlord && (
                         <Button
                           type="button"
                           size="sm"
@@ -1526,7 +1527,7 @@ export function Maintenance() {
                   </div>
 
                   {/* Multi-Select Batch Action Bar */}
-                  {isStaff && (
+                  {isLandlord && (
                     <BatchActionBar
                       selectedCount={selectedLogIds.length}
                       totalCount={branchLogs.length}
@@ -1555,7 +1556,7 @@ export function Maintenance() {
                           Mọi lần vệ sinh, sửa chữa sự cố hoặc thay linh kiện sẽ được lưu lại tại đây để tiện tra cứu.
                         </p>
                       </div>
-                      {isStaff && (
+                      {isLandlord && (
                         <Button
                           type="button"
                           size="sm"
@@ -1594,7 +1595,7 @@ export function Maintenance() {
                             {/* Top Row: Checkbox + Device + Room + Task Type + Date + Status */}
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-white/5 pb-3">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
-                                {isStaff && (
+                                {isLandlord && (
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
@@ -1669,7 +1670,7 @@ export function Maintenance() {
                                 </span>
                               </div>
 
-                              {isStaff && (
+                              {isLandlord && (
                                 <div className="flex items-center gap-2 shrink-0">
                                   {isConfirmingDelete ? (
                                     <div className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2.5 py-1">
@@ -1737,7 +1738,7 @@ export function Maintenance() {
                 <EditableText
                   value={getUiTitle('maintenance.issuesTitle', 'Yêu cầu & Lệnh sửa chữa sự cố')}
                   onSave={val => updateUiTitle('maintenance.issuesTitle', val)}
-                  canEdit={isStaff}
+                  canEdit={isLandlord}
                   editTooltip="Đổi tiêu đề mục sự cố"
                 />
               </h2>
@@ -1745,32 +1746,34 @@ export function Maintenance() {
                 Tiếp nhận báo hỏng từ khách thuê hoặc tạo lệnh giao việc sửa chữa nhanh
               </p>
             </div>
-            <Button
-              type="button"
-              onClick={() => {
-                if (showIssueForm) {
-                  setShowIssueForm(false);
-                  setEditIssueId(null);
-                  setIssueTitle('');
-                  setIssueDesc('');
-                } else {
-                  setShowIssueForm(true);
-                }
-              }}
-              className="gap-1.5 cursor-pointer"
-            >
-              {showIssueForm ? (
-                'Đóng biểu mẫu'
-              ) : (
-                <>
-                  <Plus size={16} />
-                  {role === 'tenant' ? 'Báo cáo sự cố phòng' : 'Tạo yêu cầu sửa chữa'}
-                </>
-              )}
-            </Button>
+            {role !== 'technician' && (
+              <Button
+                type="button"
+                onClick={() => {
+                  if (showIssueForm) {
+                    setShowIssueForm(false);
+                    setEditIssueId(null);
+                    setIssueTitle('');
+                    setIssueDesc('');
+                  } else {
+                    setShowIssueForm(true);
+                  }
+                }}
+                className="gap-1.5 cursor-pointer"
+              >
+                {showIssueForm ? (
+                  'Đóng biểu mẫu'
+                ) : (
+                  <>
+                    <Plus size={16} />
+                    {role === 'tenant' ? 'Báo cáo sự cố phòng' : 'Tạo yêu cầu sửa chữa'}
+                  </>
+                )}
+              </Button>
+            )}
           </div>
 
-          {showIssueForm && (
+          {showIssueForm && role !== 'technician' && (
             <Card className="border-white/15">
               <CardContent className="p-6">
                 <form onSubmit={handleIssueSubmit} className="space-y-4 max-w-xl">
@@ -1943,7 +1946,7 @@ export function Maintenance() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {isStaff && roomObj && (
+                      {isLandlord && roomObj && (
                         <Button
                           type="button"
                           variant="outline"

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Building2, LayoutDashboard, Users, Wrench, Receipt, Settings, Bell, User, BarChart, LogOut, Zap, FileText, CreditCard, Menu, X, CheckCircle2, Edit2, Check, Sparkles } from 'lucide-react';
+import { Building2, LayoutDashboard, Users, Wrench, Receipt, Settings, Bell, User, BarChart, LogOut, Zap, FileText, CreditCard, Menu, X, CheckCircle2, Edit2, Check, Sparkles, Lock, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { useAppContext } from './lib/context';
 import { Dashboard } from './components/Dashboard';
 import { RoomList } from './components/Rooms';
@@ -16,10 +16,13 @@ import { Tasks } from './components/Tasks';
 import { DailyNewsfeed } from './components/DailyNewsfeed';
 import { AIFinancialReport } from './components/AIFinancialReport';
 import { cn } from './lib/utils';
-import { Badge } from './components/ui';
+import { Badge, Button } from './components/ui';
+
+const TECHNICIAN_ALLOWED_SCREENS = ['dashboard', 'tasks', 'maintenance', 'cleaning', 'profile'];
+const TENANT_ALLOWED_SCREENS = ['dashboard', 'contracts', 'electricity', 'billing', 'maintenance', 'cleaning', 'profile'];
 
 export function Layout() {
-  const { user, role, logout, issues, invoices, isLoaded, appName, setAppName } = useAppContext();
+  const { user, role, actualUserRole, managerPin, switchRoleMode, logout, issues, invoices, isLoaded, appName, setAppName } = useAppContext();
   const [activeScreen, setActiveScreen] = useState('dashboard');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -28,6 +31,13 @@ export function Layout() {
   const [isEditingGlobalName, setIsEditingGlobalName] = useState(false);
   const [tempName, setTempName] = useState(appName);
   const editInputRef = useRef<HTMLInputElement>(null);
+
+  // Manager PIN unlock modal state
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [showPinText, setShowPinText] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const pinInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isEditingGlobalName && editInputRef.current) {
@@ -38,6 +48,46 @@ export function Layout() {
   useEffect(() => {
      setTempName(appName);
   }, [appName]);
+
+  useEffect(() => {
+    if (showPinModal && pinInputRef.current) {
+      setTimeout(() => pinInputRef.current?.focus(), 60);
+    }
+  }, [showPinModal]);
+
+  useEffect(() => {
+    if (role === 'technician' && !TECHNICIAN_ALLOWED_SCREENS.includes(activeScreen)) {
+      setActiveScreen('tasks');
+    } else if (role === 'tenant' && !TENANT_ALLOWED_SCREENS.includes(activeScreen)) {
+      setActiveScreen('dashboard');
+    }
+  }, [role, activeScreen]);
+
+  const handleRequestSwitchToManager = () => {
+    setPinInput('');
+    setPinError(null);
+    setShowPinText(false);
+    setShowPinModal(true);
+  };
+
+  const handleConfirmPinUnlock = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = switchRoleMode('landlord', pinInput);
+    if (!res.ok) {
+      setPinError(res.error || 'Mã PIN không chính xác.');
+      return;
+    }
+    setShowPinModal(false);
+    setPinInput('');
+    setPinError(null);
+  };
+
+  const handleSwitchToTechnician = () => {
+    switchRoleMode('technician');
+    if (!TECHNICIAN_ALLOWED_SCREENS.includes(activeScreen)) {
+      setActiveScreen('tasks');
+    }
+  };
 
   if (!isLoaded) {
     return (
@@ -104,6 +154,12 @@ export function Layout() {
     }
     if (!role) {
       return <div className="p-8 text-center text-[#94a3b8]">Đang đợi phân quyền... (user: {user.name})</div>;
+    }
+    if (role === 'technician' && !TECHNICIAN_ALLOWED_SCREENS.includes(activeScreen)) {
+      return <Tasks />;
+    }
+    if (role === 'tenant' && !TENANT_ALLOWED_SCREENS.includes(activeScreen)) {
+      return <Dashboard onNavigate={setActiveScreen} />;
     }
     
     try {
@@ -245,17 +301,47 @@ export function Layout() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden bg-transparent">
         <header className="h-[72px] bg-[#0f172a]/40 backdrop-blur-md border-b border-white/10 flex items-center justify-between px-4 md:px-8 shrink-0 relative z-30">
-          <div className="flex items-center gap-2 md:gap-4">
+          <div className="flex items-center gap-2 md:gap-3 min-w-0">
             <button 
-              className="md:hidden p-2 text-[#94a3b8] hover:bg-[#1e293b] rounded-lg transition-colors"
+              className="md:hidden p-2 text-[#94a3b8] hover:bg-[#1e293b] rounded-lg transition-colors shrink-0"
               onClick={() => setShowMobileMenu(true)}
             >
               <Menu size={24} />
             </button>
-            <h2 className="text-lg font-semibold text-[#f8fafc] hidden md:block">
+            <h2 className="text-base lg:text-lg font-semibold text-[#f8fafc] hidden md:block truncate">
               {user.name}
             </h2>
-            <Badge variant="info" className="uppercase text-[9px] tracking-widest">{role}</Badge>
+            <Badge
+              variant={role === 'landlord' ? 'info' : role === 'technician' ? 'warning' : 'success'}
+              className="uppercase text-[10px] tracking-wider whitespace-nowrap shrink-0"
+            >
+              {role === 'landlord' ? 'Quản lý' : role === 'technician' ? 'Kỹ thuật viên' : 'Người thuê'}
+            </Badge>
+            {(actualUserRole === 'landlord' || actualUserRole === 'technician') && (
+              role === 'landlord' ? (
+                <button
+                  type="button"
+                  onClick={handleSwitchToTechnician}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#1e293b]/90 hover:bg-amber-500/15 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="Chuyển sang giao diện Kỹ thuật viên (khóa sửa/xóa)"
+                >
+                  <Lock size={13} />
+                  <span className="hidden sm:inline">Chế độ Kỹ thuật viên</span>
+                  <span className="sm:hidden">Kỹ thuật</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRequestSwitchToManager}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/35 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="Nhập mã PIN để mở khóa chế độ Quản lý"
+                >
+                  <ShieldCheck size={13} />
+                  <span className="hidden sm:inline">Mở khóa Quản lý</span>
+                  <span className="sm:hidden">Quản lý</span>
+                </button>
+              )
+            )}
           </div>
           <div className="flex items-center gap-2 md:gap-4">
             <div className="relative">
@@ -323,6 +409,84 @@ export function Layout() {
           </div>
         </div>
       </main>
+
+      {/* Manager PIN Unlock Modal */}
+      {showPinModal && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-[#0f172a] border border-white/15 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/10 bg-[#1e293b]/80 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-[#38bdf8]/15 text-[#38bdf8] border border-[#38bdf8]/30">
+                  <ShieldCheck size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#f8fafc]">Xác nhận quyền Quản lý</h3>
+                  <p className="text-xs text-[#94a3b8]">Mở khóa toàn bộ tính năng chỉnh sửa &amp; báo cáo</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPinModal(false)}
+                className="p-1.5 rounded-lg text-[#94a3b8] hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmPinUnlock} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
+                  Nhập mã PIN Quản lý
+                </label>
+                <div className="relative">
+                  <input
+                    ref={pinInputRef}
+                    type={showPinText ? 'text' : 'password'}
+                    inputMode="numeric"
+                    value={pinInput}
+                    onChange={e => {
+                      setPinInput(e.target.value);
+                      if (pinError) setPinError(null);
+                    }}
+                    placeholder="Nhập mã PIN..."
+                    className="w-full bg-[#1e293b] border border-white/15 rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-[#f8fafc] tracking-widest focus:outline-none focus:border-[#38bdf8]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPinText(v => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94a3b8] hover:text-white cursor-pointer"
+                    title={showPinText ? 'Ẩn mã PIN' : 'Hiện mã PIN'}
+                  >
+                    {showPinText ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+                {managerPin === '042011' && (
+                  <p className="text-[11px] text-[#94a3b8] mt-1.5">
+                    Mã PIN mặc định: <span className="font-mono font-semibold text-[#38bdf8]">042011</span> (có thể đổi trong Hồ sơ Quản lý).
+                  </p>
+                )}
+              </div>
+
+              {pinError && (
+                <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+                  {pinError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" onClick={() => setShowPinModal(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit">Xác nhận mở khóa</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

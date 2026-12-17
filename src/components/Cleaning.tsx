@@ -63,14 +63,14 @@ export function Cleaning({ onNavigate }: { onNavigate?: (screen: string) => void
             <h1 className="text-2xl font-bold text-[#f8fafc]">
               <EditableText
                 value={getUiTitle('cleaning.techTitle', 'Danh sách Công việc Dọn phòng')}
-                canEdit={role === 'landlord' || role === 'technician'}
+                canEdit={role === 'landlord'}
                 onSave={val => updateUiTitle('cleaning.techTitle', val)}
               />
             </h1>
             <div className="text-[#94a3b8] text-sm">
               <EditableText
                 value={getUiTitle('cleaning.techSubtitle', 'Danh sách các phòng cần được dọn dẹp, sắp xếp theo thời gian ưu tiên.')}
-                canEdit={role === 'landlord' || role === 'technician'}
+                canEdit={role === 'landlord'}
                 onSave={val => updateUiTitle('cleaning.techSubtitle', val)}
               />
             </div>

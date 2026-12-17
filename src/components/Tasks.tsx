@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar, ResponsiveTableContainer } from './ui';
 import { useAppContext } from '../lib/context';
 import { Task, TaskItem } from '../lib/utils';
 import { CheckSquare, Square, Plus, Trash2, CalendarClock, User, CheckCircle, Home, Printer, FileSpreadsheet, ListChecks, ClipboardList } from 'lucide-react';
@@ -438,13 +438,14 @@ export function Tasks() {
                   </Button>
                </div>
             </div>
-            <CardContent className="p-0 overflow-x-auto">
-               <table className="w-full text-left border-collapse">
+            <CardContent className="p-0">
+              <ResponsiveTableContainer>
+               <table className="w-full min-w-[660px] text-left border-collapse text-xs sm:text-sm">
                   <thead>
                      <tr className="bg-[#0f172a] text-[#94a3b8] text-xs uppercase tracking-wider font-bold">
-                        <th className="px-6 py-4 border-b border-[#334155] w-[15%]">Số phòng</th>
-                        <th className="px-6 py-4 border-b border-[#334155] w-[45%]">Nội dung bảo trì</th>
-                        <th className="px-6 py-4 border-b border-[#334155] w-[40%]">Mô tả thực trạng</th>
+                        <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-6 sm:py-4 border-b border-r border-[#334155] whitespace-nowrap shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Số phòng</th>
+                        <th className="px-3 py-3 sm:px-6 sm:py-4 border-b border-[#334155] w-[45%]">Nội dung bảo trì</th>
+                        <th className="px-3 py-3 sm:px-6 sm:py-4 border-b border-[#334155] w-[40%]">Mô tả thực trạng</th>
                      </tr>
                   </thead>
                   <tbody>
@@ -456,27 +457,27 @@ export function Tasks() {
                               {roomTasks.map((t, idx) => (
                                  <tr key={t.id} className="border-b border-[#334155]/50 hover:bg-[#334155]/20">
                                     {idx === 0 && (
-                                       <td className="px-6 py-4 text-[#f8fafc] font-bold border-r border-[#334155]/50 align-top" rowSpan={roomTasks.length}>
+                                       <td className="sticky left-0 z-10 bg-[#1e293b] px-3 py-3 sm:px-6 sm:py-4 text-[#f8fafc] font-bold border-r border-[#334155] align-top whitespace-nowrap shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]" rowSpan={roomTasks.length}>
                                           Phòng {room.number}
                                        </td>
                                     )}
-                                    <td className="px-6 py-4 align-top">
+                                    <td className="px-3 py-3 sm:px-6 sm:py-4 align-top">
                                        <div className="font-semibold text-[#f8fafc] text-sm">{t.title}</div>
                                        <div className="text-xs text-[#94a3b8] mt-1">{t.type === 'daily' ? 'Hàng ngày' : 'Đột xuất'}</div>
                                        {t.items.length > 0 && (
                                           <ul className="text-xs text-[#cbd5e1] space-y-1 mt-2 p-2 bg-[#0f172a]/30 rounded-lg">
                                              {t.items.map(item => (
                                                 <li key={item.id} className="flex items-start gap-1.5">
-                                                   {item.isCompleted ? <CheckSquare size={12} className="text-[#10b981] mt-0.5" /> : <Square size={12} className="text-[#64748b] mt-0.5" />}
+                                                   {item.isCompleted ? <CheckSquare size={12} className="text-[#10b981] mt-0.5 shrink-0" /> : <Square size={12} className="text-[#64748b] mt-0.5 shrink-0" />}
                                                    <span className={cn(item.isCompleted && "text-[#94a3b8] line-through")}>{item.title}</span>
                                                 </li>
                                              ))}
                                           </ul>
                                        )}
                                     </td>
-                                    <td className="px-6 py-4 align-top">
+                                    <td className="px-3 py-3 sm:px-6 sm:py-4 align-top">
                                        <div className="space-y-2">
-                                          <div className="flex items-center gap-2">
+                                          <div className="flex flex-wrap items-center gap-2">
                                              {getStatusBadge(t.status)}
                                              <span className="text-xs text-[#38bdf8] font-medium bg-[#38bdf8]/10 px-2 py-0.5 rounded">
                                                Tiến độ: {(t.items || []).filter(i => i.isCompleted).length}/{(t.items || []).length} hoàn thành
@@ -496,6 +497,7 @@ export function Tasks() {
                      })}
                   </tbody>
                </table>
+              </ResponsiveTableContainer>
             </CardContent>
          </Card>
       ) : (

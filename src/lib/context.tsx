@@ -6,9 +6,11 @@ import {
   Room, Tenant, Issue, Invoice, Contract, Expense, User, ElectricityRecord, CleaningSchedule, Task, MaintenanceLog, PaymentMethod,
   MaintenanceDeviceBranch, MAINTENANCE_DEVICES,
   DailyChecklistItem, DailyChecklistState, DailyChecklistGroupId, DailyChecklistGroupMeta,
+  WeeklyChecklistSnapshot,
   RoomCleaningTaskCheck, RoomCleaningStepKey, RoomCleaningStepDef, ROOM_CLEANING_STEPS, isRoomCleaningStepDone,
   INITIAL_ROOMS, INITIAL_TENANTS, INITIAL_ISSUES, INITIAL_TASKS, INITIAL_INVOICES, INITIAL_CONTRACTS, INITIAL_EXPENSES, INITIAL_USERS, INITIAL_ELECTRICITY, INITIAL_CLEANING_SCHEDULES, INITIAL_MAINTENANCE_LOGS, INITIAL_DAILY_CHECKLIST,
-  calculateRentForMonth
+  calculateRentForMonth,
+  toLocalIsoDate, getMondayOfWeek, getSundayOfWeek, shiftWeek
 } from './utils';
 import { calculateNextCleaningDate } from './scheduleHelper';
 
@@ -21,6 +23,11 @@ export const db = initializeFirestore(app, {
 interface AppState {
   user: User | null;
   role: User['role'] | null;
+  actualUserRole: User['role'] | null;
+  roleModeOverride: 'landlord' | 'technician' | null;
+  managerPin: string;
+  switchRoleMode: (targetRole: 'landlord' | 'technician', pin?: string) => { ok: boolean; error?: string };
+  updateManagerPin: (newPin: string) => Promise<void>;
   currentTenantId: string | null;
   rooms: Room[];
   tenants: Tenant[];
@@ -90,11 +97,16 @@ interface AppState {
   updateMaintenanceDevice: (id: string, updates: Partial<MaintenanceDeviceBranch>) => Promise<void>;
   deleteMaintenanceDevice: (id: string) => Promise<void>;
   dailyChecklist: DailyChecklistState;
-  toggleDailyChecklistItem: (id: string) => Promise<void>;
-  updateDailyChecklistItem: (id: string, updates: Partial<DailyChecklistItem>) => Promise<void>;
-  addDailyChecklistItem: (item: DailyChecklistItem) => Promise<void>;
-  deleteDailyChecklistItem: (id: string) => Promise<void>;
-  deleteDailyChecklistItemsBatch: (ids: string[]) => Promise<void>;
+  getWeekChecklistSnapshot: (weekStart: string) => WeeklyChecklistSnapshot | null;
+  createOrCopyWeekSchedule: (
+    targetWeekStart: string,
+    options: { mode: 'copy_previous' | 'fresh_template'; sourceWeekStart?: string }
+  ) => Promise<void>;
+  toggleDailyChecklistItem: (id: string, weekStart?: string) => Promise<void>;
+  updateDailyChecklistItem: (id: string, updates: Partial<DailyChecklistItem>, weekStart?: string) => Promise<void>;
+  addDailyChecklistItem: (item: DailyChecklistItem, weekStart?: string) => Promise<void>;
+  deleteDailyChecklistItem: (id: string, weekStart?: string) => Promise<void>;
+  deleteDailyChecklistItemsBatch: (ids: string[], weekStart?: string) => Promise<void>;
   updateDailyChecklistMeta: (updates: {
     mainTitle?: string;
     mainSubtitle?: string;
@@ -106,11 +118,11 @@ interface AppState {
   addRoomCleaningStep: (step: RoomCleaningStepDef) => Promise<void>;
   updateRoomCleaningStep: (key: string, updates: Partial<RoomCleaningStepDef>) => Promise<void>;
   deleteRoomCleaningStep: (key: string) => Promise<void>;
-  toggleRoomCleaningStep: (roomId: string, step: RoomCleaningStepKey) => Promise<void>;
-  completeAllRoomCleaningSteps: (roomId: string) => Promise<void>;
-  updateRoomCleaningNote: (roomId: string, note: string, hasIssue?: boolean) => Promise<void>;
-  toggleExtraCleaningRoom: (roomId: string) => Promise<void>;
-  resetDailyChecklist: (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => Promise<void>;
+  toggleRoomCleaningStep: (roomId: string, step: RoomCleaningStepKey, weekStart?: string) => Promise<void>;
+  completeAllRoomCleaningSteps: (roomId: string, weekStart?: string) => Promise<void>;
+  updateRoomCleaningNote: (roomId: string, note: string, hasIssue?: boolean, weekStart?: string) => Promise<void>;
+  toggleExtraCleaningRoom: (roomId: string, weekStart?: string) => Promise<void>;
+  resetDailyChecklist: (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }, weekStart?: string) => Promise<void>;
   checkMonthlyBilling: () => { pendingRooms: Room[], generateAll: () => void };
 }
 
@@ -135,6 +147,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [appName, setAppNameState] = useState<string>('Căn Hộ Nam Cầu Trần Thị Lý');
   const [customMonths, setCustomMonths] = useState<Record<string, string>>({});
   const [uiTitles, setUiTitles] = useState<Record<string, string>>({});
+  const [managerPin, setManagerPin] = useState<string>('042011');
+  const [roleModeOverride, setRoleModeOverride] = useState<'landlord' | 'technician' | null>(() => {
+    try {
+      const saved = localStorage.getItem('lumea_role_mode_v1');
+      return saved === 'landlord' || saved === 'technician' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
  
   // Persistence: Load from Firestore on mount
   useEffect(() => {
@@ -181,6 +202,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (data.appName) setAppNameState(data.appName);
           if (data.customMonths) setCustomMonths(data.customMonths);
           if (data.uiTitles && typeof data.uiTitles === 'object') setUiTitles(data.uiTitles);
+          if (typeof data.managerPin === 'string' && data.managerPin.trim().length >= 4) {
+            setManagerPin(data.managerPin.trim());
+          }
           if (data.issues) {
             setIssues(data.issues.map((i: any) => ({
               ...i,
@@ -278,6 +302,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
     if (foundUser) {
       setUser(foundUser);
+      setRoleModeOverride(null);
+      localStorage.removeItem('lumea_role_mode_v1');
       return true;
     }
     return false;
@@ -285,7 +311,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
  
   const logout = () => {
     setUser(null);
+    setRoleModeOverride(null);
     localStorage.removeItem('lumea_user_v2');
+    localStorage.removeItem('lumea_role_mode_v1');
+  };
+
+  const switchRoleMode = (targetRole: 'landlord' | 'technician', pin?: string): { ok: boolean; error?: string } => {
+    if (!user || (user.role !== 'landlord' && user.role !== 'technician')) {
+      return { ok: false, error: 'Tài khoản này không hỗ trợ chuyển chế độ.' };
+    }
+    if (targetRole === 'technician') {
+      setRoleModeOverride('technician');
+      try {
+        localStorage.setItem('lumea_role_mode_v1', 'technician');
+      } catch {
+        // ignore storage error
+      }
+      return { ok: true };
+    }
+    const expectedPin = (managerPin || '042011').trim();
+    if ((pin || '').trim() !== expectedPin) {
+      return { ok: false, error: 'Mã PIN Quản lý không chính xác.' };
+    }
+    setRoleModeOverride('landlord');
+    try {
+      localStorage.setItem('lumea_role_mode_v1', 'landlord');
+    } catch {
+      // ignore storage error
+    }
+    return { ok: true };
+  };
+
+  const updateManagerPin = async (newPin: string) => {
+    const clean = newPin.trim();
+    if (clean.length < 4) return;
+    setManagerPin(clean);
+    await syncToDb('managerPin', clean);
   };
 
   const addUser = (u: User) => {
@@ -775,69 +836,190 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await syncToDb('maintenanceDevices', newDevices);
   };
 
-  const toggleDailyChecklistItem = async (id: string) => {
-    const nowIso = new Date().toISOString();
-    const todayStr = nowIso.split('T')[0];
-    const nextItems = dailyChecklist.items.map(item => {
-      if (item.id !== id) return item;
-      const nextDone = !item.isCompleted;
-      return {
-        ...item,
-        isCompleted: nextDone,
-        completedAt: nextDone ? nowIso : undefined,
-        completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
-        lastCompletedDate:
-          nextDone && (item.recurrence === 'weekly' || item.recurrence === 'biweekly')
-            ? todayStr
-            : item.lastCompletedDate,
+  const currentWeekKey = getMondayOfWeek();
+
+  const buildSnapshotFromLegacy = (weekStart: string, state: DailyChecklistState): WeeklyChecklistSnapshot => ({
+    weekStartDate: weekStart,
+    weekEndDate: getSundayOfWeek(weekStart),
+    createdAt: state.lastResetAt || new Date().toISOString(),
+    items: (state.items && state.items.length > 0 ? state.items : INITIAL_DAILY_CHECKLIST.items).map(it => ({ ...it })),
+    roomCleaningChecks: { ...(state.roomCleaningChecks || {}) },
+    extraCleaningRoomIds: [...(state.extraCleaningRoomIds || [])],
+  });
+
+  const getWeekChecklistSnapshot = (weekStart: string): WeeklyChecklistSnapshot | null => {
+    const existing = dailyChecklist.weeklyChecklists?.[weekStart];
+    if (existing) return existing;
+    if (weekStart === currentWeekKey) {
+      return buildSnapshotFromLegacy(weekStart, dailyChecklist);
+    }
+    return null;
+  };
+
+  const mutateWeekChecklist = async (
+    weekStart: string | undefined,
+    mutator: (snap: WeeklyChecklistSnapshot) => WeeklyChecklistSnapshot
+  ) => {
+    const targetWeek = weekStart || currentWeekKey;
+    const baseSnap =
+      getWeekChecklistSnapshot(targetWeek) ||
+      {
+        weekStartDate: targetWeek,
+        weekEndDate: getSundayOfWeek(targetWeek),
+        createdAt: new Date().toISOString(),
+        items: INITIAL_DAILY_CHECKLIST.items
+          .filter(it => it.groupId !== 'extra_today')
+          .map(it => ({ ...it, isCompleted: false, completedAt: undefined, completedBy: undefined, note: undefined, hasIssue: false })),
+        roomCleaningChecks: {},
+        extraCleaningRoomIds: [],
       };
-    });
+    const updatedSnap = mutator(baseSnap);
+    const nextWeekly = {
+      ...(dailyChecklist.weeklyChecklists || {}),
+      [targetWeek]: updatedSnap,
+    };
+    const isEditingCurrentWeek = targetWeek === currentWeekKey;
     const nextState: DailyChecklistState = {
       ...dailyChecklist,
-      items: nextItems,
+      ...(isEditingCurrentWeek
+        ? {
+            items: updatedSnap.items,
+            roomCleaningChecks: updatedSnap.roomCleaningChecks,
+            extraCleaningRoomIds: updatedSnap.extraCleaningRoomIds,
+          }
+        : {}),
+      weeklyChecklists: nextWeekly,
     };
     setDailyChecklist(nextState);
     await syncToDb('dailyChecklist', nextState);
   };
 
-  const updateDailyChecklistItem = async (id: string, updates: Partial<DailyChecklistItem>) => {
-    const nextItems = dailyChecklist.items.map(item =>
-      item.id === id ? { ...item, ...updates } : item
-    );
+  const createOrCopyWeekSchedule = async (
+    targetWeekStart: string,
+    options: { mode: 'copy_previous' | 'fresh_template'; sourceWeekStart?: string }
+  ) => {
+    const nowIso = new Date().toISOString();
+    let nextSnap: WeeklyChecklistSnapshot;
+
+    if (options.mode === 'copy_previous') {
+      const prevWeek = options.sourceWeekStart || shiftWeek(targetWeekStart, -1);
+      const sourceSnap =
+        getWeekChecklistSnapshot(prevWeek) ||
+        buildSnapshotFromLegacy(prevWeek, dailyChecklist);
+
+      const clonedItems: DailyChecklistItem[] = sourceSnap.items.map(it => ({
+        ...it,
+        id: it.id.startsWith('dc-') && !it.id.includes('-copy-')
+          ? it.id
+          : `dc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        isCompleted: false,
+        completedAt: undefined,
+        completedBy: undefined,
+        hasIssue: false,
+        note: it.groupId === 'extra_today' ? it.note : undefined,
+        appliedRooms: it.groupId === 'cleaning_devices' ? [] : it.appliedRooms,
+      }));
+
+      nextSnap = {
+        weekStartDate: targetWeekStart,
+        weekEndDate: getSundayOfWeek(targetWeekStart),
+        createdAt: nowIso,
+        copiedFromWeek: prevWeek,
+        items: clonedItems,
+        roomCleaningChecks: {},
+        extraCleaningRoomIds: [...(sourceSnap.extraCleaningRoomIds || [])],
+      };
+    } else {
+      const templateItems: DailyChecklistItem[] = INITIAL_DAILY_CHECKLIST.items
+        .filter(it => it.groupId !== 'extra_today')
+        .map(it => ({
+          ...it,
+          isCompleted: false,
+          completedAt: undefined,
+          completedBy: undefined,
+          hasIssue: false,
+          note: undefined,
+          appliedRooms: [],
+        }));
+      nextSnap = {
+        weekStartDate: targetWeekStart,
+        weekEndDate: getSundayOfWeek(targetWeekStart),
+        createdAt: nowIso,
+        items: templateItems,
+        roomCleaningChecks: {},
+        extraCleaningRoomIds: [],
+      };
+    }
+
+    const nextWeekly = {
+      ...(dailyChecklist.weeklyChecklists || {}),
+      [targetWeekStart]: nextSnap,
+    };
+    const isEditingCurrentWeek = targetWeekStart === currentWeekKey;
     const nextState: DailyChecklistState = {
       ...dailyChecklist,
-      items: nextItems,
+      ...(isEditingCurrentWeek
+        ? {
+            items: nextSnap.items,
+            roomCleaningChecks: nextSnap.roomCleaningChecks,
+            extraCleaningRoomIds: nextSnap.extraCleaningRoomIds,
+          }
+        : {}),
+      weeklyChecklists: nextWeekly,
     };
     setDailyChecklist(nextState);
     await syncToDb('dailyChecklist', nextState);
   };
 
-  const addDailyChecklistItem = async (item: DailyChecklistItem) => {
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      items: [...dailyChecklist.items, item],
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
+  const toggleDailyChecklistItem = async (id: string, weekStart?: string) => {
+    const nowIso = new Date().toISOString();
+    const todayStr = toLocalIsoDate();
+    await mutateWeekChecklist(weekStart, snap => ({
+      ...snap,
+      items: snap.items.map(item => {
+        if (item.id !== id) return item;
+        const nextDone = !item.isCompleted;
+        return {
+          ...item,
+          isCompleted: nextDone,
+          completedAt: nextDone ? nowIso : undefined,
+          completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
+          lastCompletedDate:
+            nextDone && (item.recurrence === 'weekly' || item.recurrence === 'biweekly')
+              ? todayStr
+              : item.lastCompletedDate,
+        };
+      }),
+    }));
   };
 
-  const deleteDailyChecklistItem = async (id: string) => {
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      items: dailyChecklist.items.filter(item => item.id !== id),
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
+  const updateDailyChecklistItem = async (id: string, updates: Partial<DailyChecklistItem>, weekStart?: string) => {
+    await mutateWeekChecklist(weekStart, snap => ({
+      ...snap,
+      items: snap.items.map(item => (item.id === id ? { ...item, ...updates } : item)),
+    }));
   };
 
-  const deleteDailyChecklistItemsBatch = async (ids: string[]) => {
+  const addDailyChecklistItem = async (item: DailyChecklistItem, weekStart?: string) => {
+    await mutateWeekChecklist(weekStart, snap => ({
+      ...snap,
+      items: [...snap.items, item],
+    }));
+  };
+
+  const deleteDailyChecklistItem = async (id: string, weekStart?: string) => {
+    await mutateWeekChecklist(weekStart, snap => ({
+      ...snap,
+      items: snap.items.filter(item => item.id !== id),
+    }));
+  };
+
+  const deleteDailyChecklistItemsBatch = async (ids: string[], weekStart?: string) => {
     const idSet = new Set(ids);
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      items: dailyChecklist.items.filter(item => !idSet.has(item.id)),
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
+    await mutateWeekChecklist(weekStart, snap => ({
+      ...snap,
+      items: snap.items.filter(item => !idSet.has(item.id)),
+    }));
   };
 
   const updateDailyChecklistMeta = async (updates: {
@@ -879,12 +1061,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await updateDailyChecklistMeta({ roomSteps: nextSteps });
   };
 
-  const resetDailyChecklist = async (options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean }) => {
+  const resetDailyChecklist = async (
+    options?: { clearCompletedExtra?: boolean; clearAllExtra?: boolean },
+    weekStart?: string
+  ) => {
+    const targetWeek = weekStart || currentWeekKey;
     const nowIso = new Date().toISOString();
-    const todayStr = nowIso.split('T')[0];
+    const todayStr = toLocalIsoDate();
     const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
 
-    const nextItems = dailyChecklist.items
+    const baseSnap = getWeekChecklistSnapshot(targetWeek) || buildSnapshotFromLegacy(targetWeek, dailyChecklist);
+    const nextItems = baseSnap.items
       .filter(item => {
         if (item.groupId !== 'extra_today') return true;
         if (options?.clearAllExtra) return false;
@@ -921,13 +1108,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+    const updatedSnap: WeeklyChecklistSnapshot = {
+      ...baseSnap,
+      items: nextItems,
+      roomCleaningChecks: {},
+      extraCleaningRoomIds: [],
+    };
+    const nextWeekly = {
+      ...(dailyChecklist.weeklyChecklists || {}),
+      [targetWeek]: updatedSnap,
+    };
+    const isEditingCurrentWeek = targetWeek === currentWeekKey;
     const nextState: DailyChecklistState = {
       ...dailyChecklist,
       activeDate: todayStr,
       lastResetAt: nowIso,
-      items: nextItems,
-      roomCleaningChecks: {},
-      extraCleaningRoomIds: [],
+      ...(isEditingCurrentWeek
+        ? {
+            items: updatedSnap.items,
+            roomCleaningChecks: updatedSnap.roomCleaningChecks,
+            extraCleaningRoomIds: updatedSnap.extraCleaningRoomIds,
+          }
+        : {}),
+      weeklyChecklists: nextWeekly,
     };
     setDailyChecklist(nextState);
     await syncToDb('dailyChecklist', nextState);
@@ -935,125 +1138,129 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleRoomCleaningStep = async (
     roomId: string,
-    step: RoomCleaningStepKey
+    step: RoomCleaningStepKey,
+    weekStart?: string
   ) => {
     const nowIso = new Date().toISOString();
-    const checks = dailyChecklist.roomCleaningChecks || {};
-    const prev: RoomCleaningTaskCheck = {
-      acFilter: false,
-      bathroomDrain: false,
-      ceilingFan: false,
-      kitchenStove: false,
-      kitchenFridge: false,
-      kitchenMicrowave: false,
-      kitchenHood: false,
-      kitchenOther: false,
-      ...(checks[roomId] || {}),
-    };
-    const currentlyDone = isRoomCleaningStepDone(prev, step);
-    const nextDone = !currentlyDone;
-    const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(step);
-    const updated: RoomCleaningTaskCheck = {
-      ...prev,
-      ...(isBuiltIn
-        ? { [step]: nextDone }
-        : { customSteps: { ...(prev.customSteps || {}), [step]: nextDone } }),
-    };
-    const allDone = activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(updated, s.key));
-    updated.completedAt = allDone ? nowIso : undefined;
-    updated.completedBy = allDone ? user?.name || 'Kỹ thuật viên' : undefined;
-
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      roomCleaningChecks: {
-        ...checks,
-        [roomId]: updated,
-      },
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
-  };
-
-  const completeAllRoomCleaningSteps = async (roomId: string) => {
-    const nowIso = new Date().toISOString();
-    const checks = dailyChecklist.roomCleaningChecks || {};
-    const prev = checks[roomId];
-    const currentlyAllDone =
-      activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(prev, s.key));
-    const nextDone = !currentlyAllDone;
-    const nextCustomSteps = { ...(prev?.customSteps || {}) };
-    activeRoomSteps.forEach(s => {
-      const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(s.key);
-      if (!isBuiltIn) {
-        nextCustomSteps[s.key] = nextDone;
-      }
-    });
-    const updated: RoomCleaningTaskCheck = {
-      ...prev,
-      acFilter: nextDone,
-      bathroomDrain: nextDone,
-      ceilingFan: nextDone,
-      kitchenStove: nextDone,
-      kitchenFridge: nextDone,
-      kitchenMicrowave: nextDone,
-      kitchenHood: nextDone,
-      kitchenOther: nextDone,
-      customSteps: nextCustomSteps,
-      completedAt: nextDone ? nowIso : undefined,
-      completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
-    };
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      roomCleaningChecks: {
-        ...checks,
-        [roomId]: updated,
-      },
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
-  };
-
-  const updateRoomCleaningNote = async (roomId: string, note: string, hasIssue?: boolean) => {
-    const checks = dailyChecklist.roomCleaningChecks || {};
-    const prev: RoomCleaningTaskCheck = {
-      acFilter: false,
-      bathroomDrain: false,
-      ceilingFan: false,
-      kitchenStove: false,
-      kitchenFridge: false,
-      kitchenMicrowave: false,
-      kitchenHood: false,
-      kitchenOther: false,
-      ...(checks[roomId] || {}),
-    };
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      roomCleaningChecks: {
-        ...checks,
-        [roomId]: {
-          ...prev,
-          note: note.trim() || undefined,
-          hasIssue: hasIssue !== undefined ? hasIssue : prev.hasIssue,
+    await mutateWeekChecklist(weekStart, snap => {
+      const checks = snap.roomCleaningChecks || {};
+      const prev: RoomCleaningTaskCheck = {
+        acFilter: false,
+        bathroomDrain: false,
+        ceilingFan: false,
+        kitchenStove: false,
+        kitchenFridge: false,
+        kitchenMicrowave: false,
+        kitchenHood: false,
+        kitchenOther: false,
+        ...(checks[roomId] || {}),
+      };
+      const currentlyDone = isRoomCleaningStepDone(prev, step);
+      const nextDone = !currentlyDone;
+      const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(step);
+      const updated: RoomCleaningTaskCheck = {
+        ...prev,
+        ...(isBuiltIn
+          ? { [step]: nextDone }
+          : { customSteps: { ...(prev.customSteps || {}), [step]: nextDone } }),
+      };
+      const allDone = activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(updated, s.key));
+      updated.completedAt = allDone ? nowIso : undefined;
+      updated.completedBy = allDone ? user?.name || 'Kỹ thuật viên' : undefined;
+      return {
+        ...snap,
+        roomCleaningChecks: {
+          ...checks,
+          [roomId]: updated,
         },
-      },
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
+      };
+    });
   };
 
-  const toggleExtraCleaningRoom = async (roomId: string) => {
-    const current = dailyChecklist.extraCleaningRoomIds || [];
-    const exists = current.includes(roomId);
-    const next = exists ? current.filter(id => id !== roomId) : [...current, roomId];
-    const nextState: DailyChecklistState = {
-      ...dailyChecklist,
-      extraCleaningRoomIds: next,
-    };
-    setDailyChecklist(nextState);
-    await syncToDb('dailyChecklist', nextState);
+  const completeAllRoomCleaningSteps = async (roomId: string, weekStart?: string) => {
+    const nowIso = new Date().toISOString();
+    await mutateWeekChecklist(weekStart, snap => {
+      const checks = snap.roomCleaningChecks || {};
+      const prev = checks[roomId];
+      const currentlyAllDone =
+        activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(prev, s.key));
+      const nextDone = !currentlyAllDone;
+      const nextCustomSteps = { ...(prev?.customSteps || {}) };
+      activeRoomSteps.forEach(s => {
+        const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(s.key);
+        if (!isBuiltIn) {
+          nextCustomSteps[s.key] = nextDone;
+        }
+      });
+      const updated: RoomCleaningTaskCheck = {
+        ...prev,
+        acFilter: nextDone,
+        bathroomDrain: nextDone,
+        ceilingFan: nextDone,
+        kitchenStove: nextDone,
+        kitchenFridge: nextDone,
+        kitchenMicrowave: nextDone,
+        kitchenHood: nextDone,
+        kitchenOther: nextDone,
+        customSteps: nextCustomSteps,
+        completedAt: nextDone ? nowIso : undefined,
+        completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
+      };
+      return {
+        ...snap,
+        roomCleaningChecks: {
+          ...checks,
+          [roomId]: updated,
+        },
+      };
+    });
   };
 
-  const role = user?.role || null;
+  const updateRoomCleaningNote = async (roomId: string, note: string, hasIssue?: boolean, weekStart?: string) => {
+    await mutateWeekChecklist(weekStart, snap => {
+      const checks = snap.roomCleaningChecks || {};
+      const prev: RoomCleaningTaskCheck = {
+        acFilter: false,
+        bathroomDrain: false,
+        ceilingFan: false,
+        kitchenStove: false,
+        kitchenFridge: false,
+        kitchenMicrowave: false,
+        kitchenHood: false,
+        kitchenOther: false,
+        ...(checks[roomId] || {}),
+      };
+      return {
+        ...snap,
+        roomCleaningChecks: {
+          ...checks,
+          [roomId]: {
+            ...prev,
+            note: note.trim() || undefined,
+            hasIssue: hasIssue !== undefined ? hasIssue : prev.hasIssue,
+          },
+        },
+      };
+    });
+  };
+
+  const toggleExtraCleaningRoom = async (roomId: string, weekStart?: string) => {
+    await mutateWeekChecklist(weekStart, snap => {
+      const current = snap.extraCleaningRoomIds || [];
+      const exists = current.includes(roomId);
+      const next = exists ? current.filter(id => id !== roomId) : [...current, roomId];
+      return {
+        ...snap,
+        extraCleaningRoomIds: next,
+      };
+    });
+  };
+
+  const actualUserRole = user?.role || null;
+  const role: User['role'] | null =
+    actualUserRole === 'landlord' || actualUserRole === 'technician'
+      ? roleModeOverride || actualUserRole
+      : actualUserRole;
 
   useEffect(() => {
     // Initial check for monthly billing
@@ -1069,8 +1276,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider value={{
       user,
-      role: user?.role || null,
-      currentTenantId: user?.role === 'tenant' ? 't1' : null,
+      role,
+      actualUserRole,
+      roleModeOverride,
+      managerPin,
+      switchRoleMode,
+      updateManagerPin,
+      currentTenantId: role === 'tenant' ? 't1' : null,
       rooms,
       tenants,
       issues,
@@ -1139,6 +1351,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateMaintenanceDevice,
       deleteMaintenanceDevice,
       dailyChecklist,
+      getWeekChecklistSnapshot,
+      createOrCopyWeekSchedule,
       toggleDailyChecklistItem,
       updateDailyChecklistItem,
       addDailyChecklistItem,

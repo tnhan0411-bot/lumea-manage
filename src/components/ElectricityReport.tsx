@@ -29,7 +29,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { useAppContext } from '../lib/context';
-import { Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
+import { Button, EditableText, InlineDeleteControl, BatchActionBar, ResponsiveTableContainer } from './ui';
 import {
   cn,
   ElectricityRecord,
@@ -1358,28 +1358,36 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
           </div>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-[#0f172a]/70 text-[#94a3b8] text-xs border-b border-white/10">
+        <ResponsiveTableContainer>
+          <table className="w-full min-w-[880px] text-left text-xs sm:text-sm">
+            <thead className="bg-[#0f172a] text-[#94a3b8] text-xs border-b border-white/10">
               <tr>
-                {isLandlord && (
-                  <th className="px-3 py-3.5 text-center w-10">
-                    <input
-                      type="checkbox"
-                      checked={
-                        tableRows.length > 0 &&
-                        tableRows.every(r => selectedIds.includes(r.id))
-                      }
-                      onChange={e =>
-                        setSelectedIds(e.target.checked ? tableRows.map(r => r.id) : [])
-                      }
-                      aria-label="Chọn tất cả bản ghi tiền điện"
-                      className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                    />
-                  </th>
-                )}
+                <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-4 sm:py-3.5 font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                  <div className="flex items-center gap-2">
+                    {isLandlord && (
+                      <input
+                        type="checkbox"
+                        checked={
+                          tableRows.length > 0 &&
+                          tableRows.every(r => selectedIds.includes(r.id))
+                        }
+                        onChange={e =>
+                          setSelectedIds(e.target.checked ? tableRows.map(r => r.id) : [])
+                        }
+                        aria-label="Chọn tất cả bản ghi tiền điện"
+                        className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                      />
+                    )}
+                    <button
+                      onClick={() => handleSort('room')}
+                      className="inline-flex items-center gap-1 hover:text-[#f8fafc] cursor-pointer"
+                    >
+                      Phòng / Khách thuê <ArrowUpDown size={12} />
+                    </button>
+                  </div>
+                </th>
                 {selectedMonth === 'all' && (
-                  <th className="px-4 py-3.5 font-medium whitespace-nowrap">
+                  <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium whitespace-nowrap">
                     <button
                       onClick={() => handleSort('month')}
                       className="inline-flex items-center gap-1 hover:text-[#f8fafc]"
@@ -1388,21 +1396,13 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                     </button>
                   </th>
                 )}
-                <th className="px-4 py-3.5 font-medium whitespace-nowrap">
-                  <button
-                    onClick={() => handleSort('room')}
-                    className="inline-flex items-center gap-1 hover:text-[#f8fafc]"
-                  >
-                    Phòng / Khách thuê <ArrowUpDown size={12} />
-                  </button>
-                </th>
-                <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">
                   Chỉ số điện đầu (kWh)
                 </th>
-                <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">
                   Chỉ số điện cuối (kWh)
                 </th>
-                <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">
                   <button
                     onClick={() => handleSort('usage')}
                     className="inline-flex items-center gap-1 ml-auto hover:text-[#f8fafc]"
@@ -1410,10 +1410,10 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                     Tổng điện sử dụng <ArrowUpDown size={12} />
                   </button>
                 </th>
-                <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">
                   Thành tiền phát sinh
                 </th>
-                <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">
                   <button
                     onClick={() => handleSort('collected')}
                     className="inline-flex items-center gap-1 ml-auto hover:text-[#f8fafc]"
@@ -1421,9 +1421,9 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                     Số tiền đã thu <ArrowUpDown size={12} />
                   </button>
                 </th>
-                <th className="px-4 py-3.5 font-medium whitespace-nowrap">Trạng thái thu</th>
+                <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium whitespace-nowrap">Trạng thái thu</th>
                 {isLandlord && (
-                  <th className="px-4 py-3.5 font-medium text-right whitespace-nowrap">Thao tác</th>
+                  <th className="px-3 py-3 sm:px-4 sm:py-3.5 font-medium text-right whitespace-nowrap">Thao tác</th>
                 )}
               </tr>
             </thead>
@@ -1450,33 +1450,44 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
                           : 'hover:bg-[#334155]/25'
                     )}
                   >
-                    {isLandlord && (
-                      <td className="px-3 py-3.5 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() =>
-                            setSelectedIds(prev =>
-                              prev.includes(row.id)
-                                ? prev.filter(id => id !== row.id)
-                                : [...prev, row.id]
-                            )
-                          }
-                          aria-label={`Chọn ${row.roomLabel}`}
-                          className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                        />
-                      </td>
-                    )}
+                    <td
+                      className={cn(
+                        'sticky left-0 z-10 px-3 py-3 sm:px-4 sm:py-3.5 whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]',
+                        isChecked
+                          ? 'bg-[#172b3d]'
+                          : row.isMeterAnomaly
+                            ? 'bg-[#2a1822]'
+                            : 'bg-[#1e293b]'
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        {isLandlord && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() =>
+                              setSelectedIds(prev =>
+                                prev.includes(row.id)
+                                  ? prev.filter(id => id !== row.id)
+                                  : [...prev, row.id]
+                              )
+                            }
+                            aria-label={`Chọn ${row.roomLabel}`}
+                            className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#f8fafc]">{row.roomLabel}</div>
+                          <div className="text-[11px] text-[#94a3b8] max-w-[130px] truncate">{row.tenantName}</div>
+                        </div>
+                      </div>
+                    </td>
                     {selectedMonth === 'all' && (
-                      <td className="px-4 py-3.5 font-mono tabular-nums text-xs text-[#cbd5e1] whitespace-nowrap">
+                      <td className="px-3 py-3 sm:px-4 sm:py-3.5 font-mono tabular-nums text-xs text-[#cbd5e1] whitespace-nowrap">
                         {row.month}
                       </td>
                     )}
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <div className="font-semibold text-[#f8fafc]">{row.roomLabel}</div>
-                      <div className="text-xs text-[#94a3b8]">{row.tenantName}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono tabular-nums text-[#cbd5e1] whitespace-nowrap">
+                    <td className="px-3 py-3 sm:px-4 sm:py-3.5 text-right font-mono tabular-nums text-[#cbd5e1] whitespace-nowrap">
                       {formatKwh(row.initialMeter)}
                     </td>
                     <td className="px-4 py-3.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -1683,7 +1694,7 @@ export function ElectricityReport({ onJumpToEdit }: ElectricityReportProps) {
               </tfoot>
             )}
           </table>
-        </div>
+        </ResponsiveTableContainer>
       </div>
 
       {/* Modal: Tạo / Chỉnh sửa bản ghi tiền điện từ tab Báo cáo */}

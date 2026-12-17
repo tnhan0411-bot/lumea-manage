@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
-import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
+import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDeleteControl, BatchActionBar, ResponsiveTableContainer } from './ui';
 import { Receipt, Calendar, Clock, Trash2, Edit2, RefreshCw, Plus, X } from 'lucide-react';
 import { PaymentMethod, getPaymentMethodLabel, cn } from '../lib/utils';
 
@@ -388,29 +388,35 @@ export function Billing() {
           />
         )}
       <div className="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm whitespace-nowrap">
-            <thead className="bg-[#0f172a]/50 uppercase text-[#94a3b8] text-xs tracking-wider border-b border-[#334155]">
+        <ResponsiveTableContainer>
+          <table className="w-full min-w-[680px] text-left text-xs sm:text-sm whitespace-nowrap">
+            <thead className="bg-[#0f172a] uppercase text-[#94a3b8] text-xs tracking-wider border-b border-[#334155]">
               <tr>
-                {role === 'landlord' && (
-                  <th className="px-4 py-4 w-10">
-                    <input
-                      type="checkbox"
-                      checked={displayInvoices.length > 0 && displayInvoices.every(i => selectedInvoiceIds.has(i.id))}
-                      onChange={e => {
-                        if (e.target.checked) setSelectedInvoiceIds(new Set(displayInvoices.map(i => i.id)));
-                        else setSelectedInvoiceIds(new Set());
-                      }}
-                      aria-label="Chọn tất cả hóa đơn"
-                      className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                    />
+                {role === 'landlord' ? (
+                  <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-5 sm:py-4 font-medium border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={displayInvoices.length > 0 && displayInvoices.every(i => selectedInvoiceIds.has(i.id))}
+                        onChange={e => {
+                          if (e.target.checked) setSelectedInvoiceIds(new Set(displayInvoices.map(i => i.id)));
+                          else setSelectedInvoiceIds(new Set());
+                        }}
+                        aria-label="Chọn tất cả hóa đơn"
+                        className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                      />
+                      <span>Phòng / Người thuê</span>
+                    </div>
+                  </th>
+                ) : (
+                  <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-5 sm:py-4 font-medium border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                    Kỳ Thu
                   </th>
                 )}
-                <th className="px-6 py-4 font-medium">Kỳ Thu</th>
-                {role === 'landlord' && <th className="px-6 py-4 font-medium">Phòng / Người thuê</th>}
-                <th className="px-6 py-4 font-medium">Tổng Tiền</th>
-                <th className="px-6 py-4 font-medium">Trạng thái</th>
-                <th className="px-6 py-4 font-medium text-right">Thao tác</th>
+                {role === 'landlord' && <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Kỳ Thu</th>}
+                <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Tổng Tiền</th>
+                <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Trạng thái</th>
+                <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#334155]/50">
@@ -422,24 +428,44 @@ export function Billing() {
                 return (
                   <tr key={inv.id} className={cn("hover:bg-[#334155]/30 group", isSelected && "bg-[#38bdf8]/[0.08]")}>
                     {role === 'landlord' && (
-                      <td className="px-4 py-4">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => {
-                            setSelectedInvoiceIds(prev => {
-                              const next = new Set(prev);
-                              if (next.has(inv.id)) next.delete(inv.id);
-                              else next.add(inv.id);
-                              return next;
-                            });
-                          }}
-                          aria-label={`Chọn hóa đơn ${inv.month}`}
-                          className="rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                        />
+                      <td
+                        className={cn(
+                          "sticky left-0 z-10 px-3 py-3 sm:px-5 sm:py-4 border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]",
+                          isSelected ? "bg-[#172b3d]" : "bg-[#1e293b]"
+                        )}
+                      >
+                        <div className="flex items-start gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {
+                              setSelectedInvoiceIds(prev => {
+                                const next = new Set(prev);
+                                if (next.has(inv.id)) next.delete(inv.id);
+                                else next.add(inv.id);
+                                return next;
+                              });
+                            }}
+                            aria-label={`Chọn hóa đơn ${inv.month}`}
+                            className="mt-1 rounded border-[#334155] bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#f8fafc]">
+                              {room ? `Phòng ${room.number}` : ((inv as any).otherDesc || 'Doanh thu Q1')}
+                            </p>
+                            <p className="text-[#94a3b8] text-[11px] max-w-[140px] truncate">
+                              {tenant?.name || 'Ghi nhận trước web app'}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                     )}
-                    <td className="px-6 py-4">
+                    <td
+                      className={cn(
+                        "px-3 py-3 sm:px-6 sm:py-4",
+                        role !== 'landlord' && "sticky left-0 z-10 bg-[#1e293b] border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]"
+                      )}
+                    >
                       <p className="font-bold text-[#f8fafc]">Tháng {inv.month}</p>
                       {editingFullId === inv.id ? (
                         <div className="flex flex-col gap-2 mt-1 min-w-[200px] bg-[#0f172a] p-3 rounded-lg border border-[#38bdf8]">
@@ -476,17 +502,7 @@ export function Billing() {
                         </div>
                       )}
                     </td>
-                    {role === 'landlord' && (
-                      <td className="px-6 py-4">
-                        <p className="font-medium text-[#f8fafc]">
-                          {room ? `Phòng ${room.number}` : ((inv as any).otherDesc || 'Doanh thu chuyển tiếp Q1')}
-                        </p>
-                        <p className="text-[#94a3b8] text-xs">
-                          {tenant?.name || 'Ghi nhận doanh thu trước khi dùng web app'}
-                        </p>
-                      </td>
-                    )}
-                    <td className="px-6 py-4 min-w-[240px]">
+                    <td className="px-3 py-3 sm:px-6 sm:py-4 min-w-[165px] sm:min-w-[230px]">
                       {editingFullId === inv.id ? (
                          <div className="flex flex-col gap-2 bg-[#0f172a] p-3 rounded-lg border border-[#38bdf8]">
                             <div className="grid grid-cols-2 gap-2">
@@ -625,7 +641,7 @@ export function Billing() {
               )}
             </tbody>
           </table>
-        </div>
+        </ResponsiveTableContainer>
       </div>
       </div>
       )}

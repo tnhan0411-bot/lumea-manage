@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, Button, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
+import { Card, CardContent, Button, EditableText, InlineDeleteControl, BatchActionBar, ResponsiveTableContainer } from './ui';
 import {
   BarChart,
   Bar,
@@ -1320,36 +1320,38 @@ export function Reports() {
               </div>
             )}
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-[#0f172a]/80 text-[#94a3b8] text-xs border-b border-white/10">
+            <ResponsiveTableContainer>
+              <table className="w-full min-w-[920px] text-left border-collapse">
+                <thead className="bg-[#0f172a] text-[#94a3b8] text-xs border-b border-white/10">
                   <tr>
-                    {isLandlord && (
-                      <th className="px-3 py-3 text-center w-10">
-                        <input
-                          type="checkbox"
-                          checked={
-                            filteredRows.length > 0 &&
-                            filteredRows.every(r => selectedInvIds.includes(r.id))
-                          }
-                          onChange={e =>
-                            setSelectedInvIds(e.target.checked ? filteredRows.map(r => r.id) : [])
-                          }
-                          aria-label="Chọn tất cả hóa đơn"
-                          className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                        />
-                      </th>
-                    )}
-                    <th className="px-4 py-3 font-semibold text-center w-12">STT</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Kỳ HĐ</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Số phòng</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Tên người thuê</th>
-                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Số tiền thuê</th>
-                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Phụ thu / DV</th>
-                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Tổng hóa đơn</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Hình thức thu</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Ngày thu tiền</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">
+                    <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-4 font-semibold whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                      <div className="flex items-center gap-2">
+                        {isLandlord && (
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredRows.length > 0 &&
+                              filteredRows.every(r => selectedInvIds.includes(r.id))
+                            }
+                            onChange={e =>
+                              setSelectedInvIds(e.target.checked ? filteredRows.map(r => r.id) : [])
+                            }
+                            aria-label="Chọn tất cả hóa đơn"
+                            className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                          />
+                        )}
+                        <span>Số phòng</span>
+                      </div>
+                    </th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold text-center w-12">STT</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">Kỳ HĐ</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">Tên người thuê</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold text-right whitespace-nowrap">Số tiền thuê</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold text-right whitespace-nowrap">Phụ thu / DV</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold text-right whitespace-nowrap">Tổng hóa đơn</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">Hình thức thu</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">Ngày thu tiền</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">
                       <EditableText
                         value={getUiTitle('reports.noteColumn', 'Ghi chú')}
                         onSave={val => updateUiTitle('reports.noteColumn', val)}
@@ -1357,17 +1359,17 @@ export function Reports() {
                         editTooltip="Đổi tên cột ghi chú"
                       />
                     </th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Trạng thái</th>
+                    <th className="px-3 py-3 sm:px-4 font-semibold whitespace-nowrap">Trạng thái</th>
                     {isLandlord && (
-                      <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Thao tác</th>
+                      <th className="px-3 py-3 sm:px-4 font-semibold text-right whitespace-nowrap">Thao tác</th>
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5 text-sm">
+                <tbody className="divide-y divide-white/5 text-xs sm:text-sm">
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={isLandlord ? 13 : 11}
+                        colSpan={isLandlord ? 12 : 11}
                         className="px-6 py-12 text-center text-[#94a3b8]"
                       >
                         Không tìm thấy hóa đơn nào phù hợp với bộ lọc trong {periodLabel}.
@@ -1388,33 +1390,38 @@ export function Reports() {
                             isChecked ? 'bg-[#38bdf8]/5' : 'hover:bg-white/[0.03]'
                           )}
                         >
-                          {isLandlord && (
-                            <td className="px-3 py-3 text-center">
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() =>
-                                  setSelectedInvIds(prev =>
-                                    prev.includes(row.id)
-                                      ? prev.filter(id => id !== row.id)
-                                      : [...prev, row.id]
-                                  )
-                                }
-                                aria-label={`Chọn ${row.roomLabel}`}
-                                className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                              />
-                            </td>
-                          )}
-                          <td className="px-4 py-3 text-center text-xs text-[#64748b] tabular-nums">
+                          <td
+                            className={cn(
+                              'sticky left-0 z-10 px-3 py-2.5 sm:px-4 sm:py-3 font-semibold text-[#f8fafc] whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]',
+                              isChecked ? 'bg-[#172b3d]' : 'bg-[#1e293b]'
+                            )}
+                          >
+                            <div className="flex items-center gap-2">
+                              {isLandlord && (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    setSelectedInvIds(prev =>
+                                      prev.includes(row.id)
+                                        ? prev.filter(id => id !== row.id)
+                                        : [...prev, row.id]
+                                    )
+                                  }
+                                  aria-label={`Chọn ${row.roomLabel}`}
+                                  className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                                />
+                              )}
+                              <span>{row.roomLabel}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 sm:px-4 sm:py-3 text-center text-xs text-[#64748b] tabular-nums">
                             {index + 1}
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
+                          <td className="px-3 py-2.5 sm:px-4 sm:py-3 font-mono text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
                             {row.month ? `${row.month.slice(5, 7)}/${row.month.slice(0, 4)}` : '-'}
                           </td>
-                          <td className="px-4 py-3 font-semibold text-[#f8fafc] whitespace-nowrap">
-                            {row.roomLabel}
-                          </td>
-                          <td className="px-4 py-3 text-[#cbd5e1] whitespace-nowrap">
+                          <td className="px-3 py-2.5 sm:px-4 sm:py-3 text-[#cbd5e1] whitespace-nowrap">
                             {row.tenantName}
                           </td>
                           <td className="px-4 py-3 text-right font-semibold text-[#f8fafc] tabular-nums whitespace-nowrap">
@@ -1556,23 +1563,26 @@ export function Reports() {
                   )}
                 </tbody>
                 {filteredRows.length > 0 && (
-                  <tfoot className="bg-[#0f172a]/90 border-t-2 border-white/15 text-sm font-bold">
+                  <tfoot className="bg-[#0f172a] border-t-2 border-white/15 text-xs sm:text-sm font-bold">
                     <tr>
-                      <td colSpan={isLandlord ? 5 : 4} className="px-4 py-3.5 text-[#f8fafc]">
-                        TỔNG CỘNG ({filteredRows.length} hóa đơn)
+                      <td className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-4 sm:py-3.5 text-[#f8fafc] whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                        TỔNG CỘNG
                       </td>
-                      <td className="px-4 py-3.5 text-right text-[#f8fafc] tabular-nums whitespace-nowrap">
+                      <td colSpan={3} className="px-3 py-3 sm:px-4 sm:py-3.5 text-[#94a3b8] font-medium whitespace-nowrap">
+                        {filteredRows.length} hóa đơn
+                      </td>
+                      <td className="px-3 py-3 sm:px-4 sm:py-3.5 text-right text-[#f8fafc] tabular-nums whitespace-nowrap">
                         {formatVND(tableTotals.sumRent)}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-[#cbd5e1] tabular-nums whitespace-nowrap">
+                      <td className="px-3 py-3 sm:px-4 sm:py-3.5 text-right text-[#cbd5e1] tabular-nums whitespace-nowrap">
                         {formatVND(tableTotals.sumExtras)}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-emerald-400 tabular-nums whitespace-nowrap">
+                      <td className="px-3 py-3 sm:px-4 sm:py-3.5 text-right text-emerald-400 tabular-nums whitespace-nowrap">
                         {formatVND(tableTotals.sumTotal)}
                       </td>
                       <td
                         colSpan={isLandlord ? 5 : 4}
-                        className="px-4 py-3.5 text-xs font-medium text-[#94a3b8] tabular-nums"
+                        className="px-3 py-3 sm:px-4 sm:py-3.5 text-xs font-medium text-[#94a3b8] tabular-nums whitespace-nowrap"
                       >
                         Đã thu:{' '}
                         <strong className="text-emerald-400">{formatVND(tableTotals.sumPaid)}</strong>
@@ -1588,7 +1598,7 @@ export function Reports() {
                   </tfoot>
                 )}
               </table>
-            </div>
+            </ResponsiveTableContainer>
           </div>
 
           {/* ANALYTICS CHARTS (100% Real Data) */}
@@ -1722,51 +1732,55 @@ export function Reports() {
               <span className="text-xs text-[#94a3b8] tabular-nums">{maintenanceLogs.length} bản ghi</span>
             </div>
             <CardContent className="p-0">
-              <div className="max-h-[320px] overflow-y-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
-                    <tr>
-                      <th className="px-5 py-3 font-medium">Ngày</th>
-                      <th className="px-5 py-3 font-medium">Phòng</th>
-                      <th className="px-5 py-3 font-medium">Thiết bị</th>
-                      <th className="px-5 py-3 font-medium">Nội dung xử lý</th>
-                      <th className="px-5 py-3 font-medium text-right">Chi phí</th>
-                      <th className="px-5 py-3 font-medium">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {maintenanceLogs.map(m => (
-                      <tr key={m.id} className="hover:bg-white/[0.03]">
-                        <td className="px-5 py-3 font-mono text-xs text-[#94a3b8] tabular-nums">
-                          {formatDate(m.performedDate)}
-                        </td>
-                        <td className="px-5 py-3 font-medium text-[#f8fafc]">Phòng {m.roomNumber}</td>
-                        <td className="px-5 py-3 text-[#38bdf8]">{getDeviceLabel(m.deviceCategory, maintenanceDevices)}</td>
-                        <td className="px-5 py-3 text-[#cbd5e1] max-w-md truncate" title={m.description}>
-                          {m.description}
-                        </td>
-                        <td className="px-5 py-3 text-right font-medium text-[#f8fafc] tabular-nums">
-                          {m.cost ? formatVND(m.cost) : '0đ'}
-                        </td>
-                        <td className="px-5 py-3 text-xs">
-                          <span
-                            className={cn(
-                              'font-medium',
-                              m.status === 'completed'
-                                ? 'text-emerald-400'
-                                : m.status === 'monitoring'
-                                  ? 'text-amber-400'
-                                  : 'text-rose-400'
-                            )}
-                          >
-                            {getMaintenanceStatusLabel(m.status)}
-                          </span>
-                        </td>
+              <ResponsiveTableContainer>
+                <div className="max-h-[320px] overflow-y-auto">
+                  <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
+                    <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0 z-20">
+                      <tr>
+                        <th className="sticky left-0 z-30 bg-[#0f172a] px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Phòng</th>
+                        <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Ngày</th>
+                        <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Thiết bị</th>
+                        <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium">Nội dung xử lý</th>
+                        <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium text-right whitespace-nowrap">Chi phí</th>
+                        <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Trạng thái</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {maintenanceLogs.map(m => (
+                        <tr key={m.id} className="hover:bg-white/[0.03]">
+                          <td className="sticky left-0 z-10 bg-[#1e293b] px-3 py-2.5 sm:px-5 sm:py-3 font-medium text-[#f8fafc] whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                            Phòng {m.roomNumber}
+                          </td>
+                          <td className="px-3 py-2.5 sm:px-5 sm:py-3 font-mono text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">
+                            {formatDate(m.performedDate)}
+                          </td>
+                          <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-[#38bdf8] whitespace-nowrap">{getDeviceLabel(m.deviceCategory, maintenanceDevices)}</td>
+                          <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-[#cbd5e1] max-w-md truncate" title={m.description}>
+                            {m.description}
+                          </td>
+                          <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-right font-medium text-[#f8fafc] tabular-nums whitespace-nowrap">
+                            {m.cost ? formatVND(m.cost) : '0đ'}
+                          </td>
+                          <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-xs whitespace-nowrap">
+                            <span
+                              className={cn(
+                                'font-medium',
+                                m.status === 'completed'
+                                  ? 'text-emerald-400'
+                                  : m.status === 'monitoring'
+                                    ? 'text-amber-400'
+                                    : 'text-rose-400'
+                              )}
+                            >
+                              {getMaintenanceStatusLabel(m.status)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </ResponsiveTableContainer>
             </CardContent>
           </Card>
 
@@ -1778,44 +1792,46 @@ export function Reports() {
                 </h3>
               </div>
               <CardContent className="p-0">
-                <div className="max-h-[280px] overflow-y-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
-                      <tr>
-                        <th className="px-5 py-3 font-medium">Ngày</th>
-                        <th className="px-5 py-3 font-medium">Phòng</th>
-                        <th className="px-5 py-3 font-medium">Sự cố</th>
-                        <th className="px-5 py-3 font-medium">Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {repairIssues.map(h => (
-                        <tr key={h.id} className="hover:bg-white/[0.03]">
-                          <td className="px-5 py-3 text-xs text-[#94a3b8] tabular-nums">{formatDate(h.createdAt)}</td>
-                          <td className="px-5 py-3 text-[#f8fafc] font-medium">
-                            {h.roomId === 'other'
-                              ? 'Khác'
-                              : `Phòng ${rooms.find(r => r.id === h.roomId)?.number || h.roomId}`}
-                          </td>
-                          <td className="px-5 py-3 text-[#cbd5e1]">{h.title}</td>
-                          <td className="px-5 py-3 text-xs">
-                            <span
-                              className={
-                                h.status === 'resolved'
-                                  ? 'text-emerald-400'
-                                  : h.status === 'in-progress'
-                                    ? 'text-[#38bdf8]'
-                                    : 'text-amber-400'
-                              }
-                            >
-                              {h.status === 'resolved' ? 'Đã xong' : h.status === 'in-progress' ? 'Đang sửa' : 'Mới'}
-                            </span>
-                          </td>
+                <ResponsiveTableContainer>
+                  <div className="max-h-[280px] overflow-y-auto">
+                    <table className="w-full min-w-[460px] text-left text-xs sm:text-sm">
+                      <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0 z-20">
+                        <tr>
+                          <th className="sticky left-0 z-30 bg-[#0f172a] px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Phòng</th>
+                          <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Ngày</th>
+                          <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium">Sự cố</th>
+                          <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Trạng thái</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {repairIssues.map(h => (
+                          <tr key={h.id} className="hover:bg-white/[0.03]">
+                            <td className="sticky left-0 z-10 bg-[#1e293b] px-3 py-2.5 sm:px-5 sm:py-3 text-[#f8fafc] font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                              {h.roomId === 'other'
+                                ? 'Khác'
+                                : `Phòng ${rooms.find(r => r.id === h.roomId)?.number || h.roomId}`}
+                            </td>
+                            <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">{formatDate(h.createdAt)}</td>
+                            <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-[#cbd5e1]">{h.title}</td>
+                            <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-xs whitespace-nowrap">
+                              <span
+                                className={
+                                  h.status === 'resolved'
+                                    ? 'text-emerald-400'
+                                    : h.status === 'in-progress'
+                                      ? 'text-[#38bdf8]'
+                                      : 'text-amber-400'
+                                }
+                              >
+                                {h.status === 'resolved' ? 'Đã xong' : h.status === 'in-progress' ? 'Đang sửa' : 'Mới'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </ResponsiveTableContainer>
               </CardContent>
             </Card>
 
@@ -1826,28 +1842,30 @@ export function Reports() {
                 </h3>
               </div>
               <CardContent className="p-0">
-                <div className="max-h-[280px] overflow-y-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0">
-                      <tr>
-                        <th className="px-5 py-3 font-medium">Ngày</th>
-                        <th className="px-5 py-3 font-medium">Phòng</th>
-                        <th className="px-5 py-3 font-medium">Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {cleaningHistory.map(h => (
-                        <tr key={h.id} className="hover:bg-white/[0.03]">
-                          <td className="px-5 py-3 text-xs text-[#94a3b8] tabular-nums">{formatDate(h.createdAt)}</td>
-                          <td className="px-5 py-3 text-[#f8fafc] font-medium">
-                            Phòng {rooms.find(r => r.id === h.roomId)?.number || h.roomId}
-                          </td>
-                          <td className="px-5 py-3 text-xs text-emerald-400">Hoàn tất</td>
+                <ResponsiveTableContainer>
+                  <div className="max-h-[280px] overflow-y-auto">
+                    <table className="w-full min-w-[360px] text-left text-xs sm:text-sm">
+                      <thead className="bg-[#0f172a] text-[#94a3b8] text-xs sticky top-0 z-20">
+                        <tr>
+                          <th className="sticky left-0 z-30 bg-[#0f172a] px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Phòng</th>
+                          <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Ngày</th>
+                          <th className="px-3 py-2.5 sm:px-5 sm:py-3 font-medium whitespace-nowrap">Trạng thái</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {cleaningHistory.map(h => (
+                          <tr key={h.id} className="hover:bg-white/[0.03]">
+                            <td className="sticky left-0 z-10 bg-[#1e293b] px-3 py-2.5 sm:px-5 sm:py-3 text-[#f8fafc] font-medium whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                              Phòng {rooms.find(r => r.id === h.roomId)?.number || h.roomId}
+                            </td>
+                            <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-xs text-[#94a3b8] tabular-nums whitespace-nowrap">{formatDate(h.createdAt)}</td>
+                            <td className="px-3 py-2.5 sm:px-5 sm:py-3 text-xs text-emerald-400 whitespace-nowrap">Hoàn tất</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </ResponsiveTableContainer>
               </CardContent>
             </Card>
           </div>

@@ -279,6 +279,7 @@ export interface DailyChecklistItem {
   title: string;
   recurrence: DailyChecklistRecurrence;
   timeHint?: string;
+  roomId?: string; // 'common' | undefined = Khu vực chung; room id = Phòng cụ thể
   roomOrArea?: string;
   appliedRooms?: string[];
   note?: string;
@@ -349,6 +350,16 @@ export interface DailyChecklistGroupMeta {
   subtitle?: string;
 }
 
+export interface WeeklyChecklistSnapshot {
+  weekStartDate: string; // Monday YYYY-MM-DD
+  weekEndDate: string;   // Sunday YYYY-MM-DD
+  createdAt: string;
+  copiedFromWeek?: string;
+  items: DailyChecklistItem[];
+  roomCleaningChecks: Record<string, RoomCleaningTaskCheck>;
+  extraCleaningRoomIds: string[];
+}
+
 export interface DailyChecklistState {
   activeDate: string;
   lastResetAt?: string;
@@ -361,6 +372,88 @@ export interface DailyChecklistState {
   items: DailyChecklistItem[];
   roomCleaningChecks?: Record<string, RoomCleaningTaskCheck>;
   extraCleaningRoomIds?: string[];
+  weeklyChecklists?: Record<string, WeeklyChecklistSnapshot>;
+}
+
+// ==========================================
+// GREGORIAN WEEKLY CALENDAR HELPERS
+// ==========================================
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalIsoDate(iso: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((iso || '').trim());
+  if (!match) return new Date();
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+export function getMondayOfWeek(dateOrIso?: Date | string): string {
+  const base =
+    typeof dateOrIso === 'string'
+      ? parseLocalIsoDate(dateOrIso)
+      : dateOrIso
+        ? new Date(dateOrIso.getFullYear(), dateOrIso.getMonth(), dateOrIso.getDate())
+        : new Date();
+  const day = base.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMonday);
+  return toLocalIsoDate(monday);
+}
+
+export function getSundayOfWeek(mondayIso: string): string {
+  const monday = parseLocalIsoDate(mondayIso);
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  return toLocalIsoDate(sunday);
+}
+
+export function shiftWeek(mondayIso: string, deltaWeeks: number): string {
+  const monday = parseLocalIsoDate(mondayIso);
+  const shifted = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + deltaWeeks * 7);
+  return toLocalIsoDate(shifted);
+}
+
+export function formatDateShortVi(iso: string): string {
+  if (!iso) return '';
+  const d = parseLocalIsoDate(iso);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatDateFullVi(iso: string): string {
+  if (!iso) return '';
+  const d = parseLocalIsoDate(iso);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
+export function formatWeekRangeVi(mondayIso: string): string {
+  const sundayIso = getSundayOfWeek(mondayIso);
+  return `${formatDateFullVi(mondayIso)} - ${formatDateFullVi(sundayIso)}`;
+}
+
+export function getWeekDates(mondayIso: string): {
+  dayIndex: number;
+  dayCode: string;
+  label: string;
+  shortDate: string;
+  isoDate: string;
+}[] {
+  const dayCodes = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+  const dayLabels = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
+  const monday = parseLocalIsoDate(mondayIso);
+  return dayCodes.map((dayCode, idx) => {
+    const dt = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
+    const isoDate = toLocalIsoDate(dt);
+    return {
+      dayIndex: idx,
+      dayCode,
+      label: dayLabels[idx],
+      shortDate: formatDateShortVi(isoDate),
+      isoDate,
+    };
+  });
 }
 
 export const DAILY_CHECKLIST_GROUPS: {

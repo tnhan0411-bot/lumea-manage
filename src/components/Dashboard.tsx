@@ -1,7 +1,7 @@
 import React from 'react';
 import ExcelJS from 'exceljs';
 import { useAppContext } from '../lib/context';
-import { Card, CardContent, CardHeader, Badge, Button } from './ui';
+import { Card, CardContent, CardHeader, Badge, Button, ResponsiveTableContainer } from './ui';
 import { Users, Home, AlertCircle, DollarSign, Wrench, Calendar, CheckCircle, Sparkles, BarChart as BarChartIcon, X, CheckCircle2, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 import { cn, formatVND, formatDate, ROOM_CLEANING_STEPS, countRoomCleaningStepsDone } from '../lib/utils';
@@ -372,40 +372,40 @@ export function Dashboard({ onNavigate }: { onNavigate?: (screen: string) => voi
               </Button>
             </div>
           </div>
-          <CardContent>
+          <CardContent className="p-0 sm:p-6">
             {resolvedIssues.length === 0 ? (
               <div className="py-8 text-center text-[#94a3b8]">Không có công việc nào hoàn thành trong thời gian này.</div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-[#94a3b8]">
-                  <thead className="bg-[#1e293b]/50 border-b border-[#334155]">
+              <ResponsiveTableContainer>
+                <table className="w-full min-w-[580px] text-left text-xs sm:text-sm text-[#94a3b8]">
+                  <thead className="bg-[#0f172a] border-b border-[#334155]">
                     <tr>
-                      <th className="px-4 py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Ngày báo cáo</th>
-                      <th className="px-4 py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Phòng/Vị trí</th>
-                      <th className="px-4 py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Sự cố</th>
-                      <th className="px-4 py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Loại</th>
-                      <th className="px-4 py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Trạng thái</th>
+                      <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-2.5 sm:px-4 sm:py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc] whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Phòng/Vị trí</th>
+                      <th className="px-3 py-2.5 sm:px-4 sm:py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc] whitespace-nowrap">Ngày báo cáo</th>
+                      <th className="px-3 py-2.5 sm:px-4 sm:py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc]">Sự cố</th>
+                      <th className="px-3 py-2.5 sm:px-4 sm:py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc] whitespace-nowrap">Loại</th>
+                      <th className="px-3 py-2.5 sm:px-4 sm:py-3 font-medium uppercase text-xs tracking-wider text-[#f8fafc] whitespace-nowrap">Trạng thái</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#334155]">
                     {resolvedIssues.map(issue => (
                       <tr key={issue.id} className="hover:bg-[#334155]/20 transition-colors">
-                        <td className="px-4 py-3 text-[#f8fafc] whitespace-nowrap">{issue.createdAt}</td>
-                        <td className="px-4 py-3 text-[#f8fafc]">
+                        <td className="sticky left-0 z-10 bg-[#1e293b] px-3 py-2.5 sm:px-4 sm:py-3 font-medium text-[#f8fafc] whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
                           {issue.roomId === 'elevator' ? 'Thang máy' : issue.roomId === 'other' ? 'Khác' : `Phòng ${rooms.find(r => r.id === issue.roomId)?.number || ''}`}
                         </td>
-                        <td className="px-4 py-3 text-[#f8fafc]">{issue.title}</td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-2.5 sm:px-4 sm:py-3 text-[#cbd5e1] whitespace-nowrap tabular-nums">{issue.createdAt}</td>
+                        <td className="px-3 py-2.5 sm:px-4 sm:py-3 text-[#f8fafc]">{issue.title}</td>
+                        <td className="px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap">
                           <span className="text-[#38bdf8] font-medium">{issue.type === 'repair' ? 'Sửa chữa' : 'Dọn dẹp'}</span>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap">
                           <Badge variant="success">Hoàn thành</Badge>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ResponsiveTableContainer>
             )}
           </CardContent>
         </Card>

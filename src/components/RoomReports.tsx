@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import ExcelJS from 'exceljs';
-import { Card, CardContent, Button } from './ui';
+import { Card, CardContent, Button, ResponsiveTableContainer } from './ui';
 import { 
   Calendar, Search, Plus, Download, FileText, RefreshCw, 
   AlertTriangle, Filter, ChevronLeft, ChevronRight, CheckCircle, ShieldAlert 
@@ -469,21 +469,21 @@ export function RoomReports() {
 
       {/* Main Table */}
       <div className="bg-[#1e293b]/30 border border-white/5 rounded-xl overflow-hidden shadow-xl">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+        <ResponsiveTableContainer>
+          <table className="w-full min-w-[820px] text-left border-collapse">
             <thead>
-              <tr className="bg-[#1e293b]/70 border-b border-white/5 text-[10px] uppercase tracking-wider font-extrabold text-[#94a3b8]">
-                <th className="py-4 px-5 text-center">Số phòng</th>
-                <th className="py-4 px-4">Tên khách hàng</th>
-                <th className="py-4 px-4 text-right">Giá thuê</th>
-                <th className="py-4 px-4 text-center">Số điện đầu</th>
-                <th className="py-4 px-4">Số Passport</th>
-                <th className="py-4 px-4">Hạn Visa</th>
-                <th className="py-4 px-4">Check-in</th>
-                <th className="py-4 px-4">Check-out (Dự kiến/Thực tế)</th>
+              <tr className="bg-[#0f172a] border-b border-white/10 text-[10px] uppercase tracking-wider font-extrabold text-[#94a3b8]">
+                <th className="sticky left-0 z-20 bg-[#0f172a] py-3 px-3 sm:py-4 sm:px-5 text-center whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">Số phòng</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">Tên khách hàng</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 text-right whitespace-nowrap">Giá thuê</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 text-center whitespace-nowrap">Số điện đầu</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">Số Passport</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">Hạn Visa</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">Check-in</th>
+                <th className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">Check-out (Dự kiến/Thực tế)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5 text-sm text-[#cbd5e1]">
+            <tbody className="divide-y divide-white/5 text-xs sm:text-sm text-[#cbd5e1]">
               {loading ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-[#94a3b8]">
@@ -510,24 +510,27 @@ export function RoomReports() {
                         isVisaWarning && "bg-rose-950/10 hover:bg-rose-950/15"
                       )}
                     >
-                      <td className="py-4 px-5 text-center font-bold text-white">
+                      <td className={cn(
+                        "sticky left-0 z-10 py-3 px-3 sm:py-4 sm:px-5 text-center font-bold text-white whitespace-nowrap border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]",
+                        isVisaWarning ? "bg-[#2a1822]" : "bg-[#1e293b]"
+                      )}>
                         <span className="bg-slate-800 text-slate-200 border border-slate-700 px-2.5 py-1 rounded text-xs">
                           {rec.room_number}
                         </span>
                       </td>
-                      <td className="py-4 px-4 font-semibold text-white">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 font-semibold text-white whitespace-nowrap">
                         {rec.guest_name}
                       </td>
-                      <td className="py-4 px-4 text-right text-[#10b981] font-mono font-bold">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 text-right text-[#10b981] font-mono font-bold whitespace-nowrap">
                         {rec.rental_price ? rec.rental_price.toLocaleString('vi-VN') : '0'} đ
                       </td>
-                      <td className="py-4 px-4 text-center text-[#38bdf8] font-mono">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 text-center text-[#38bdf8] font-mono whitespace-nowrap">
                         {rec.initial_electricity || 0} kWh
                       </td>
-                      <td className="py-4 px-4 font-medium font-mono text-slate-300">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 font-medium font-mono text-slate-300 whitespace-nowrap">
                         {rec.passport_number || <span className="text-[#475569] italic">-</span>}
                       </td>
-                      <td className="py-4 px-4">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 whitespace-nowrap">
                         {rec.visa_expiry ? (
                           <div className="flex items-center gap-1.5">
                             <span className={cn(
@@ -551,10 +554,10 @@ export function RoomReports() {
                           <span className="text-[#475569] italic">- (Khách nội địa)</span>
                         )}
                       </td>
-                      <td className="py-4 px-4 text-[#94a3b8] text-xs">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 text-[#94a3b8] text-xs whitespace-nowrap">
                         {rec.check_in ? new Date(rec.check_in).toLocaleDateString('vi-VN') : '-'}
                       </td>
-                      <td className="py-4 px-4 text-[#94a3b8] text-xs">
+                      <td className="py-3 px-3 sm:py-4 sm:px-4 text-[#94a3b8] text-xs whitespace-nowrap">
                         {rec.check_out ? new Date(rec.check_out).toLocaleDateString('vi-VN') : <span className="text-[#10b981] font-semibold">Đang ở lâu dài</span>}
                       </td>
                     </tr>
@@ -563,7 +566,7 @@ export function RoomReports() {
               )}
             </tbody>
           </table>
-        </div>
+        </ResponsiveTableContainer>
 
         {/* Pagination controls */}
         {pagination.totalPages > 1 && (

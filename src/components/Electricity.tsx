@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../lib/context';
-import { Button, Badge, EditableText, InlineDeleteControl, BatchActionBar } from './ui';
+import { Button, Badge, EditableText, InlineDeleteControl, BatchActionBar, ResponsiveTableContainer } from './ui';
 import { BarChart3, Calculator, Plus, AlertTriangle, X, Edit2, CheckCircle2 } from 'lucide-react';
 import { ElectricityRecord, cn, formatVND } from '../lib/utils';
 import { ElectricityReport } from './ElectricityReport';
@@ -386,69 +386,79 @@ export function Electricity() {
             />
           )}
 
-          <div className="bg-[#1e293b] rounded-xl border border-[#334155] overflow-x-auto">
-            <table className="w-full text-left text-sm whitespace-nowrap">
-              <thead className="bg-[#0f172a]/50 uppercase text-[#94a3b8] text-xs tracking-wider border-b border-[#334155]">
-                <tr>
-                  {isLandlord && (
-                    <th className="px-3 py-4 text-center w-10">
-                      <input
-                        type="checkbox"
-                        checked={
-                          displayRecords.length > 0 &&
-                          displayRecords.every(r => selectedIds.includes(r.id))
-                        }
-                        onChange={e =>
-                          setSelectedIds(e.target.checked ? displayRecords.map(r => r.id) : [])
-                        }
-                        aria-label="Chọn tất cả bản ghi"
-                        className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
-                      />
-                    </th>
-                  )}
-                  <th className="px-6 py-4 font-medium">Tháng</th>
-                  <th className="px-6 py-4 font-medium">Phòng</th>
-                  <th className="px-6 py-4 font-medium">Chỉ số đầu/cuối</th>
-                  <th className="px-6 py-4 font-medium">Tiêu thụ / Thành tiền</th>
-                  <th className="px-6 py-4 font-medium">Trạng thái</th>
-                  <th className="px-6 py-4 font-medium text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#334155]/50">
-                {displayRecords.map(record => {
-                  const room = rooms.find(r => r.id === record.roomId);
-                  const isChecked = selectedIds.includes(record.id);
-                  const isConfirmingPay = confirmPayId === record.id;
-                  return (
-                    <tr
-                      key={record.id}
-                      className={cn(
-                        'transition-colors',
-                        isChecked ? 'bg-[#38bdf8]/5' : 'hover:bg-[#334155]/30'
-                      )}
-                    >
-                      {isLandlord && (
-                        <td className="px-3 py-4 text-center">
+          <div className="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
+            <ResponsiveTableContainer>
+              <table className="w-full min-w-[740px] text-left text-xs sm:text-sm whitespace-nowrap">
+                <thead className="bg-[#0f172a] uppercase text-[#94a3b8] text-xs tracking-wider border-b border-[#334155]">
+                  <tr>
+                    <th className="sticky left-0 z-20 bg-[#0f172a] px-3 py-3 sm:px-5 sm:py-4 font-medium border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]">
+                      <div className="flex items-center gap-2">
+                        {isLandlord && (
                           <input
                             type="checkbox"
-                            checked={isChecked}
-                            onChange={() =>
-                              setSelectedIds(prev =>
-                                prev.includes(record.id)
-                                  ? prev.filter(id => id !== record.id)
-                                  : [...prev, record.id]
-                              )
+                            checked={
+                              displayRecords.length > 0 &&
+                              displayRecords.every(r => selectedIds.includes(r.id))
                             }
-                            aria-label={`Chọn Phòng ${room?.number || record.roomId}`}
-                            className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer"
+                            onChange={e =>
+                              setSelectedIds(e.target.checked ? displayRecords.map(r => r.id) : [])
+                            }
+                            aria-label="Chọn tất cả bản ghi"
+                            className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
                           />
+                        )}
+                        <span>Phòng</span>
+                      </div>
+                    </th>
+                    <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Tháng</th>
+                    <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Chỉ số đầu/cuối</th>
+                    <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Tiêu thụ / Thành tiền</th>
+                    <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium">Trạng thái</th>
+                    <th className="px-3 py-3 sm:px-6 sm:py-4 font-medium text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#334155]/50">
+                  {displayRecords.map(record => {
+                    const room = rooms.find(r => r.id === record.roomId);
+                    const isChecked = selectedIds.includes(record.id);
+                    const isConfirmingPay = confirmPayId === record.id;
+                    return (
+                      <tr
+                        key={record.id}
+                        className={cn(
+                          'transition-colors',
+                          isChecked ? 'bg-[#38bdf8]/5' : 'hover:bg-[#334155]/30'
+                        )}
+                      >
+                        <td
+                          className={cn(
+                            'sticky left-0 z-10 px-3 py-3 sm:px-5 sm:py-4 font-semibold text-[#f8fafc] border-r border-white/10 shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]',
+                            isChecked ? 'bg-[#172b3d]' : 'bg-[#1e293b]'
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            {isLandlord && (
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() =>
+                                  setSelectedIds(prev =>
+                                    prev.includes(record.id)
+                                      ? prev.filter(id => id !== record.id)
+                                      : [...prev, record.id]
+                                  )
+                                }
+                                aria-label={`Chọn Phòng ${room?.number || record.roomId}`}
+                                className="w-4 h-4 rounded border-white/20 bg-[#0f172a] text-[#38bdf8] cursor-pointer shrink-0"
+                              />
+                            )}
+                            <span>Phòng {room?.number || record.roomId}</span>
+                          </div>
                         </td>
-                      )}
-                      <td className="px-6 py-4 font-bold font-mono tabular-nums">
-                        Tháng {record.month}
-                      </td>
-                      <td className="px-6 py-4">Phòng {room?.number || record.roomId}</td>
-                      <td className="px-6 py-4">
+                        <td className="px-3 py-3 sm:px-6 sm:py-4 font-bold font-mono tabular-nums">
+                          Tháng {record.month}
+                        </td>
+                        <td className="px-3 py-3 sm:px-6 sm:py-4">
                         {editingId === record.id ? (
                           <div className="flex flex-col gap-2 bg-[#0f172a] p-2.5 rounded border border-[#334155] max-w-[230px] whitespace-normal">
                             <div className="flex items-center justify-between gap-2">
@@ -668,7 +678,8 @@ export function Electricity() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ResponsiveTableContainer>
+        </div>
         </div>
       )}
 
