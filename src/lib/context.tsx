@@ -23,11 +23,6 @@ export const db = initializeFirestore(app, {
 interface AppState {
   user: User | null;
   role: User['role'] | null;
-  actualUserRole: User['role'] | null;
-  roleModeOverride: 'landlord' | 'technician' | null;
-  managerPin: string;
-  switchRoleMode: (targetRole: 'landlord' | 'technician', pin?: string) => { ok: boolean; error?: string };
-  updateManagerPin: (newPin: string) => Promise<void>;
   currentTenantId: string | null;
   rooms: Room[];
   tenants: Tenant[];
@@ -147,18 +142,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [appName, setAppNameState] = useState<string>('Căn Hộ Nam Cầu Trần Thị Lý');
   const [customMonths, setCustomMonths] = useState<Record<string, string>>({});
   const [uiTitles, setUiTitles] = useState<Record<string, string>>({});
-  const [managerPin, setManagerPin] = useState<string>('042011');
-  const [roleModeOverride, setRoleModeOverride] = useState<'landlord' | 'technician' | null>(() => {
-    try {
-      const saved = localStorage.getItem('lumea_role_mode_v1');
-      return saved === 'landlord' || saved === 'technician' ? saved : null;
-    } catch {
-      return null;
-    }
-  });
  
   // Persistence: Load from Firestore on mount
   useEffect(() => {
+    try {
+      localStorage.removeItem('lumea_role_mode_v1');
+    } catch {
+      // ignore storage error
+    }
     // Attempt to restore user from localStorage immediately to prevent flicker
     const savedUser = localStorage.getItem('lumea_user_v2');
     if (savedUser && savedUser !== "null") {
@@ -202,9 +193,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (data.appName) setAppNameState(data.appName);
           if (data.customMonths) setCustomMonths(data.customMonths);
           if (data.uiTitles && typeof data.uiTitles === 'object') setUiTitles(data.uiTitles);
-          if (typeof data.managerPin === 'string' && data.managerPin.trim().length >= 4) {
-            setManagerPin(data.managerPin.trim());
-          }
           if (data.issues) {
             setIssues(data.issues.map((i: any) => ({
               ...i,
@@ -302,8 +290,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
     if (foundUser) {
       setUser(foundUser);
-      setRoleModeOverride(null);
-      localStorage.removeItem('lumea_role_mode_v1');
       return true;
     }
     return false;
@@ -311,42 +297,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
  
   const logout = () => {
     setUser(null);
-    setRoleModeOverride(null);
     localStorage.removeItem('lumea_user_v2');
-    localStorage.removeItem('lumea_role_mode_v1');
-  };
-
-  const switchRoleMode = (targetRole: 'landlord' | 'technician', pin?: string): { ok: boolean; error?: string } => {
-    if (!user || (user.role !== 'landlord' && user.role !== 'technician')) {
-      return { ok: false, error: 'Tài khoản này không hỗ trợ chuyển chế độ.' };
-    }
-    if (targetRole === 'technician') {
-      setRoleModeOverride('technician');
-      try {
-        localStorage.setItem('lumea_role_mode_v1', 'technician');
-      } catch {
-        // ignore storage error
-      }
-      return { ok: true };
-    }
-    const expectedPin = (managerPin || '042011').trim();
-    if ((pin || '').trim() !== expectedPin) {
-      return { ok: false, error: 'Mã PIN Quản lý không chính xác.' };
-    }
-    setRoleModeOverride('landlord');
-    try {
-      localStorage.setItem('lumea_role_mode_v1', 'landlord');
-    } catch {
-      // ignore storage error
-    }
-    return { ok: true };
-  };
-
-  const updateManagerPin = async (newPin: string) => {
-    const clean = newPin.trim();
-    if (clean.length < 4) return;
-    setManagerPin(clean);
-    await syncToDb('managerPin', clean);
   };
 
   const addUser = (u: User) => {
@@ -1256,11 +1207,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const actualUserRole = user?.role || null;
-  const role: User['role'] | null =
-    actualUserRole === 'landlord' || actualUserRole === 'technician'
-      ? roleModeOverride || actualUserRole
-      : actualUserRole;
+  const role: User['role'] | null = user?.role || null;
 
   useEffect(() => {
     // Initial check for monthly billing
@@ -1277,11 +1224,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider value={{
       user,
       role,
-      actualUserRole,
-      roleModeOverride,
-      managerPin,
-      switchRoleMode,
-      updateManagerPin,
       currentTenantId: role === 'tenant' ? 't1' : null,
       rooms,
       tenants,

@@ -5,14 +5,8 @@ import { User, Mail, Phone, MapPin, Shield, Settings, LogOut, Key, Building2, Us
 import { cn } from '../lib/utils';
 
 export function Profile() {
-  const { user, role, managerPin, updateManagerPin, logout, contracts, rooms, usersList, addUser, updateUser, deleteUser, tenants, deleteTenant, getUiTitle, updateUiTitle } = useAppContext();
+  const { user, role, logout, contracts, rooms, usersList, addUser, updateUser, deleteUser, tenants, deleteTenant, getUiTitle, updateUiTitle } = useAppContext();
   const [feedbackBanner, setFeedbackBanner] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [pinDraft, setPinDraft] = React.useState(managerPin || '042011');
-  const [isSavingPin, setIsSavingPin] = React.useState(false);
-
-  React.useEffect(() => {
-    setPinDraft(managerPin || '042011');
-  }, [managerPin]);
   
   // Building settings
   const [apartmentName, setApartmentName] = React.useState('Căn Hộ Nam Cầu Trần Thị Lý');
@@ -265,47 +259,6 @@ export function Profile() {
                     <p className="text-[9px] uppercase font-bold text-[#64748b]">Nhân sự</p>
                     <p className="text-xl font-bold text-[#38bdf8] mt-1">{staff.length}</p>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {role === 'landlord' && (
-            <Card>
-              <div className="px-6 py-4 border-b border-[#334155] flex items-center gap-2 font-bold text-[#f8fafc]">
-                <Shield size={18} className="text-[#38bdf8]" /> Mã PIN mở khóa quyền Quản lý
-              </div>
-              <CardContent className="p-6 space-y-3">
-                <p className="text-xs text-[#94a3b8]">
-                  Khi đang ở chế độ Kỹ thuật viên, hệ thống yêu cầu mã PIN này để chuyển lại về chế độ Quản lý.
-                </p>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={pinDraft}
-                    onChange={e => setPinDraft(e.target.value)}
-                    placeholder="Tối thiểu 4 ký tự (VD: 042011)"
-                    className="flex-1 bg-[#0f172a] border border-[#334155] rounded-xl px-3.5 py-2 text-sm text-[#f8fafc] font-mono tracking-wider focus:outline-none focus:border-[#38bdf8]"
-                  />
-                  <Button
-                    type="button"
-                    disabled={isSavingPin || pinDraft.trim().length < 4}
-                    onClick={async () => {
-                      if (pinDraft.trim().length < 4) {
-                        setFeedbackBanner({ type: 'error', message: 'Mã PIN phải có ít nhất 4 ký tự.' });
-                        return;
-                      }
-                      setIsSavingPin(true);
-                      try {
-                        await updateManagerPin(pinDraft);
-                        setFeedbackBanner({ type: 'success', message: 'Đã cập nhật mã PIN Quản lý mới.' });
-                      } finally {
-                        setIsSavingPin(false);
-                      }
-                    }}
-                  >
-                    {isSavingPin ? 'Đang lưu...' : 'Lưu mã PIN'}
-                  </Button>
                 </div>
               </CardContent>
             </Card>
