@@ -18,6 +18,18 @@ export function formatDate(dateStr: string | undefined): string {
   return dateStr;
 }
 
+export function formatCompletionDateTime(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${hh}:${mm} ngày ${dd}/${mo}/${yyyy}`;
+}
+
 // Mock Data Models
 export type RoomStatus = 'available' | 'occupied' | 'maintenance';
 export type IssueStatus = 'open' | 'in-progress' | 'resolved';
@@ -249,6 +261,8 @@ export interface TaskItem {
   id: string;
   title: string;
   isCompleted: boolean;
+  completedAt?: string;
+  completedBy?: string;
 }
 
 export interface Task {
@@ -310,6 +324,7 @@ export interface RoomCleaningTaskCheck {
   kitchenHood?: boolean;
   kitchenOther?: boolean;
   customSteps?: Record<string, boolean>;
+  stepCompletedAt?: Record<string, string>;
   completedAt?: string;
   completedBy?: string;
   note?: string;

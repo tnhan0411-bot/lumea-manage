@@ -3,7 +3,7 @@ import { Card, CardHeader, CardContent, Badge, Button, EditableText, InlineDelet
 import { useAppContext } from '../lib/context';
 import { Task, TaskItem } from '../lib/utils';
 import { CheckSquare, Square, Plus, Trash2, CalendarClock, User, CheckCircle, Home, Printer, FileSpreadsheet, ListChecks, ClipboardList } from 'lucide-react';
-import { cn, formatDate } from '../lib/utils';
+import { cn, formatDate, formatCompletionDateTime } from '../lib/utils';
 import ExcelJS from 'exceljs';
 import { DailyTechnicianChecklist } from './DailyTechnicianChecklist';
 
@@ -126,7 +126,18 @@ export function Tasks() {
   const handleToggleSubtask = (taskId: string, itemId: string, currentVal: boolean) => {
     const task = tasks.find(t => t.id === taskId);
     if (!task) return;
-    const newItems = task.items.map(i => i.id === itemId ? { ...i, isCompleted: !currentVal } : i);
+    const nextDone = !currentVal;
+    const nowIso = new Date().toISOString();
+    const newItems = task.items.map(i =>
+      i.id === itemId
+        ? {
+            ...i,
+            isCompleted: nextDone,
+            completedAt: nextDone ? nowIso : undefined,
+            completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
+          }
+        : i
+    );
     updateTask(taskId, { items: newItems });
   };
 
@@ -714,18 +725,26 @@ export function Tasks() {
                                  className="mt-1 rounded border-[#334155] bg-transparent text-[#22c55e] focus:ring-[#22c55e] cursor-pointer"
                                  disabled={role !== 'technician' && role !== 'landlord'}
                               />
-                              <span className={cn("text-sm flex-1 min-w-0", item.isCompleted && "line-through italic")}>
-                                <EditableText
-                                  value={item.title}
-                                  canEdit={role === 'landlord'}
-                                  onSave={val => {
-                                    const updated = (task.items || []).map(si =>
-                                      si.id === item.id ? { ...si, title: val } : si
-                                    );
-                                    updateTask(task.id, { items: updated });
-                                  }}
-                                />
-                              </span>
+                              <div className="flex-1 min-w-0">
+                                <span className={cn("block text-sm", item.isCompleted && "line-through italic")}>
+                                  <EditableText
+                                    value={item.title}
+                                    canEdit={role === 'landlord'}
+                                    onSave={val => {
+                                      const updated = (task.items || []).map(si =>
+                                        si.id === item.id ? { ...si, title: val } : si
+                                      );
+                                      updateTask(task.id, { items: updated });
+                                    }}
+                                  />
+                                </span>
+                                {item.isCompleted && item.completedAt && (
+                                  <span className="block text-[11px] text-emerald-400 mt-0.5 tabular-nums">
+                                    Đã hoàn thành lúc {formatCompletionDateTime(item.completedAt)}
+                                    {item.completedBy ? ` · ${item.completedBy}` : ''}
+                                  </span>
+                                )}
+                              </div>
                            </div>
                         ))}
                      </div>

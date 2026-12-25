@@ -1109,11 +1109,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const currentlyDone = isRoomCleaningStepDone(prev, step);
       const nextDone = !currentlyDone;
       const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(step);
+      const nextStepCompletedAt: Record<string, string> = { ...(prev.stepCompletedAt || {}) };
+      if (nextDone) {
+        nextStepCompletedAt[step] = nowIso;
+      } else {
+        delete nextStepCompletedAt[step];
+      }
       const updated: RoomCleaningTaskCheck = {
         ...prev,
         ...(isBuiltIn
           ? { [step]: nextDone }
           : { customSteps: { ...(prev.customSteps || {}), [step]: nextDone } }),
+        stepCompletedAt: nextStepCompletedAt,
       };
       const allDone = activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(updated, s.key));
       updated.completedAt = allDone ? nowIso : undefined;
@@ -1137,10 +1144,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         activeRoomSteps.length > 0 && activeRoomSteps.every(s => isRoomCleaningStepDone(prev, s.key));
       const nextDone = !currentlyAllDone;
       const nextCustomSteps = { ...(prev?.customSteps || {}) };
+      const nextStepCompletedAt: Record<string, string> = {};
       activeRoomSteps.forEach(s => {
         const isBuiltIn = ['acFilter', 'bathroomDrain', 'ceilingFan', 'kitchenStove', 'kitchenFridge', 'kitchenMicrowave', 'kitchenHood', 'kitchenOther'].includes(s.key);
         if (!isBuiltIn) {
           nextCustomSteps[s.key] = nextDone;
+        }
+        if (nextDone) {
+          nextStepCompletedAt[s.key] = prev?.stepCompletedAt?.[s.key] || nowIso;
         }
       });
       const updated: RoomCleaningTaskCheck = {
@@ -1154,6 +1165,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         kitchenHood: nextDone,
         kitchenOther: nextDone,
         customSteps: nextCustomSteps,
+        stepCompletedAt: nextStepCompletedAt,
         completedAt: nextDone ? nowIso : undefined,
         completedBy: nextDone ? user?.name || 'Kỹ thuật viên' : undefined,
       };

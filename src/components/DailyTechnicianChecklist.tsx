@@ -33,6 +33,7 @@ import {
   DailyChecklistItem,
   DailyChecklistRecurrence,
   formatDate,
+  formatCompletionDateTime,
   Room,
   RoomCleaningStepDef,
   RoomCleaningTaskCheck,
@@ -56,13 +57,6 @@ const COMMON_AREAS = [
   'Thang máy',
   'Sân thượng',
 ];
-
-function formatTimeHHMM(isoStr?: string): string {
-  if (!isoStr) return '';
-  const d = new Date(isoStr);
-  if (isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-}
 
 function getPeriodicStatusText(item: DailyChecklistItem, activeDate: string): string {
   const cycleDays = item.recurrence === 'weekly' ? 7 : 14;
@@ -776,7 +770,7 @@ export function DailyTechnicianChecklist() {
                           <span className="text-emerald-400 font-medium inline-flex items-center gap-1">
                             <CheckCircle2 size={12} />
                             Đã hoàn thành
-                            {item.completedAt ? ` lúc ${formatTimeHHMM(item.completedAt)}` : ''}
+                            {item.completedAt ? ` lúc ${formatCompletionDateTime(item.completedAt)}` : ''}
                             {item.completedBy ? ` · ${item.completedBy}` : ''}
                           </span>
                         ) : (
@@ -1187,7 +1181,7 @@ export function DailyTechnicianChecklist() {
                     <>
                       <span aria-hidden="true" className="text-[#64748b]">·</span>
                       <span className="text-[#94a3b8]">
-                        Reset gần nhất lúc {formatTimeHHMM(dailyChecklist.lastResetAt)}
+                        Reset gần nhất lúc {formatCompletionDateTime(dailyChecklist.lastResetAt)}
                       </span>
                     </>
                   )}
@@ -2009,14 +2003,21 @@ export function DailyTechnicianChecklist() {
                                       >
                                         <Check size={15} strokeWidth={3} />
                                       </span>
-                                      <span
-                                        className={cn(
-                                          'text-xs sm:text-[13px] leading-snug',
-                                          checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                      <div className="min-w-0 flex-1">
+                                        <span
+                                          className={cn(
+                                            'block text-xs sm:text-[13px] leading-snug',
+                                            checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                          )}
+                                        >
+                                          {step.label}
+                                        </span>
+                                        {checked && (check.stepCompletedAt?.[step.key] || check.completedAt) && (
+                                          <span className="block text-[11px] text-emerald-400/90 mt-0.5 tabular-nums">
+                                            Xong lúc {formatCompletionDateTime(check.stepCompletedAt?.[step.key] || check.completedAt)}
+                                          </span>
                                         )}
-                                      >
-                                        {step.label}
-                                      </span>
+                                      </div>
                                     </button>
                                   );
                                 })}
@@ -2055,14 +2056,21 @@ export function DailyTechnicianChecklist() {
                                       >
                                         <Check size={15} strokeWidth={3} />
                                       </span>
-                                      <span
-                                        className={cn(
-                                          'text-xs sm:text-[13px] leading-snug',
-                                          checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                      <div className="min-w-0 flex-1">
+                                        <span
+                                          className={cn(
+                                            'block text-xs sm:text-[13px] leading-snug',
+                                            checked ? 'text-[#94a3b8] line-through' : 'text-[#e2e8f0]'
+                                          )}
+                                        >
+                                          {step.label}
+                                        </span>
+                                        {checked && (check.stepCompletedAt?.[step.key] || check.completedAt) && (
+                                          <span className="block text-[11px] text-emerald-400/90 mt-0.5 tabular-nums">
+                                            Xong lúc {formatCompletionDateTime(check.stepCompletedAt?.[step.key] || check.completedAt)}
+                                          </span>
                                         )}
-                                      >
-                                        {step.label}
-                                      </span>
+                                      </div>
                                     </button>
                                   );
                                 })}
@@ -2076,7 +2084,7 @@ export function DailyTechnicianChecklist() {
                               <div className="text-[11px] text-emerald-400 flex items-center gap-1">
                                 <CheckCircle2 size={12} />
                                 <span>
-                                  Hoàn tất lúc {formatTimeHHMM(check.completedAt)}
+                                  Hoàn tất lúc {formatCompletionDateTime(check.completedAt)}
                                   {check.completedBy ? ` · ${check.completedBy}` : ''}
                                 </span>
                               </div>
